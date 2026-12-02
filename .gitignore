@@ -1,0 +1,30 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+
+# Session outputs and private working material
+sessions/*
+!sessions/README.md
+reference/*
+!reference/README.md
+screenshots/
+timestamps.txt
+
+# Media and generated evidence
+*.mp4
+*.mkv
+*.mov
+*.avi
+*.wav
+*.flac
+*.mp3
+*.png
+*.jpg
+*.jpeg
+*.webp
