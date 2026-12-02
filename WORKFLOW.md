@@ -7,6 +7,13 @@ Do not require a tracker connection, separate analysis documents, or an
 
 ## Phase 0 — Confirm the source, permissions, and output
 
+Before running cloud commands, copy `.env.example` to `.env.local`, fill in
+your own values, and load it in the shell:
+
+```bash
+set -a; source .env.local; set +a
+```
+
 - Accept video-only, text-only, or video plus text. A recording is a primary
   source; do not require a separate transcript. Ask for missing source material
   instead of inventing results.
