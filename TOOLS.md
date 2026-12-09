@@ -53,7 +53,7 @@ python3 -m venv .venv
 .venv/bin/pip install -r scripts/requirements.txt
 ```
 
-The helpers use `GEMINI_MODEL` (default `gemini-3.8-flash`); `--model`
+The helpers use `GEMINI_MODEL` (default `gemini-4-carbon`); `--model`
 overrides that choice. A model appearing in a catalog or passing a text-only
 check is not proof that the complete video path works. Verify model
 availability and quota for your own project.
@@ -159,7 +159,7 @@ Then run a session, with an existing working directory and unused output path:
 ```bash
 run_feedback_video "<GCS_URI>" \
   --gcs-project "$GOOGLE_CLOUD_PROJECT" --prompt-file prompts/00-ingest-video.md \
-  --model "${GEMINI_MODEL:-gemini-3.8-flash}" \
+  --model "${GEMINI_MODEL:-gemini-4-carbon}" \
   --output "<WORK_DIR>/video-01-observations.txt"
 ```
 

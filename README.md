@@ -46,7 +46,7 @@ private bucket names, or customer data.
 | `GCS_BUCKET` | Private Cloud Storage bucket for recordings |
 | `GCS_REGION` | Bucket region, for example `europe-west3` |
 | `GCS_PREFIX` | Object prefix, normally `recordings` |
-| `GEMINI_MODEL` | Model default, for example `gemini-3.8-flash` |
+| `GEMINI_MODEL` | Model default, for example `gemini-4-carbon` |
 | `GEMINI_API_KEY` | Gemini API key value, if used directly |
 | `GEMINI_API_KEY_RESOURCE` | Cloud-managed key resource for runtime retrieval |
 | `DEEPGRAM_API_KEY` | Deepgram key value, if used directly |
@@ -181,7 +181,7 @@ the report, but not credentials or a command-by-command log.
 | `<GCS_URI>` | Exact `gs://bucket/object` video URI, without query/fragment or a `#generation` suffix; record object generation separately |
 | `<GCS_PROJECT>` | Project from `GOOGLE_CLOUD_PROJECT`; override with `--gcs-project` when needed. Use an API key from the same project; never infer it from the bucket name |
 | `<DURATION>` | Recording length in minutes, if known |
-| `<GEMINI_MODEL>` | Model from `GEMINI_MODEL`, default `gemini-3.8-flash`; override with another available video-capable model if needed |
+| `<GEMINI_MODEL>` | Model from `GEMINI_MODEL`, default `gemini-4-carbon`; override with another available video-capable model if needed |
 
 ## Output contract
 

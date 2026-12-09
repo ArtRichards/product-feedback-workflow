@@ -128,7 +128,7 @@ Use the same path for an uploaded local copy or an existing exact GCS URI:
 ```bash
 run_feedback_video "<GCS_URI>" \
   --gcs-project "$GOOGLE_CLOUD_PROJECT" --prompt-file prompts/00-ingest-video.md \
-  --model "${GEMINI_MODEL:-gemini-3.8-flash}" --output "<WORK_DIR>/video-01-observations.txt"
+  --model "${GEMINI_MODEL:-gemini-4-carbon}" --output "<WORK_DIR>/video-01-observations.txt"
 ```
 
 [Prompt 0](prompts/00-ingest-video.md) is ready to send as a file. This pass
@@ -147,7 +147,7 @@ When direct local upload is chosen, use:
 
 ```bash
 run_feedback_video "<VIDEO_PATH>" \
-  --prompt-file prompts/00-ingest-video.md --model "${GEMINI_MODEL:-gemini-3.8-flash}" \
+  --prompt-file prompts/00-ingest-video.md --model "${GEMINI_MODEL:-gemini-4-carbon}" \
   --output "<WORK_DIR>/video-01-observations.txt"
 ```
 
