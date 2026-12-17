@@ -287,7 +287,7 @@
 <header>
   <div class="brand">
     <h1 id="productTitle">Live Feedback Interviewer</h1>
-    <span class="pill" id="modelBadge">gemini-4-live</span>
+    <span class="pill" id="modelBadge">gemini-live-duplex-1</span>
     <span class="pill" id="contextBadge">Loading context...</span>
     <span class="pill" id="statusPill">Disconnected</span>
     <span class="pill" id="timerPill">00:00:00</span>
@@ -313,7 +313,8 @@
         <video id="screenVideo" autoplay muted playsinline></video>
         <div id="previewEmpty" class="preview-empty">
           Click <strong>Share Screen</strong> to pick a monitor, window, or tab.<br>
-          Then click <strong>Start Session</strong> to converse with Gemini Live.
+          Then click <strong>Start Session</strong> to converse with Gemini Live.<br>
+          <span style="font-size:11px;opacity:0.8;">Tip: headphones give the cleanest overlapping full-duplex dialogue.</span>
         </div>
       </div>
       <div class="meter-row">
@@ -330,8 +331,8 @@
       </div>
       <div id="feed" class="feed"></div>
       <form id="chatForm" class="chat-bar">
-        <input id="chatInput" type="text" placeholder="Type a note, URL, or ticket ID to Gemini (Enter to send)..." autocomplete="off">
-        <button type="submit">Send</button>
+        <input id="chatInput" type="text" placeholder="Type a note, URL, or ticket ID..." autocomplete="off">
+        <button id="chatSubmitBtn" type="submit">Send</button>
       </form>
     </div>
   </div>
@@ -390,6 +391,7 @@
 
   // State maps
   const notesMap = new Map();
+  const transcriptEls = new Map();
   let lastTranscriptEl = null;
   let lastTranscriptSpeaker = null;
 
@@ -422,11 +424,19 @@
     return `${h}:${m}:${sec}`;
   }
 
-  function appendFeedItem(kind, speaker, text, timeStr) {
+  function appendFeedItem(kind, speaker, text, timeStr, transcriptId) {
     const feed = $("feed");
-    if ((kind === "user" || kind === "interviewer") && lastTranscriptEl && lastTranscriptSpeaker === speaker) {
+    if ((kind === "user" || kind === "interviewer") && transcriptId && transcriptEls.has(transcriptId)) {
+      const existing = transcriptEls.get(transcriptId);
+      const body = existing.querySelector(".msg-body");
+      const sep = (/^[.,!?;:'")]/.test(text) || body.textContent.endsWith(" ") || text.startsWith(" ")) ? "" : " ";
+      body.textContent += sep + text;
+      feed.scrollTop = feed.scrollHeight;
+      return;
+    }
+    if ((kind === "user" || kind === "interviewer") && !transcriptId && lastTranscriptEl && lastTranscriptSpeaker === speaker) {
       const body = lastTranscriptEl.querySelector(".msg-body");
-      const sep = (/^[.,!?;:'")]/.test(text) || body.textContent.endsWith(" ")) ? "" : " ";
+      const sep = (/^[.,!?;:'")]/.test(text) || body.textContent.endsWith(" ") || text.startsWith(" ")) ? "" : " ";
       body.textContent += sep + text;
       feed.scrollTop = feed.scrollHeight;
       return;
@@ -439,8 +449,12 @@
       lastTranscriptSpeaker = null;
     } else {
       div.innerHTML = `<div class="msg-meta">${escHtml(speaker)} · ${escHtml(timeStr || "")}</div><div class="msg-body">${escHtml(text)}</div>`;
-      lastTranscriptEl = div;
-      lastTranscriptSpeaker = speaker;
+      if (transcriptId) {
+        transcriptEls.set(transcriptId, div);
+      } else {
+        lastTranscriptEl = div;
+        lastTranscriptSpeaker = speaker;
+      }
     }
     feed.appendChild(div);
     feed.scrollTop = feed.scrollHeight;
@@ -704,7 +718,12 @@
       if (msg.type === "hello") {
         const st = msg.state || {};
         $("productTitle").textContent = `${st.product || "Product"} — Live Interviewer`;
-        $("modelBadge").textContent = st.model || "gemini-4-live";
+        const protoLabel = msg.protocol === "interactions" ? "Full-Duplex" : "Live";
+        $("modelBadge").textContent = `${st.model || "gemini-live-duplex-1"} · ${protoLabel}`;
+        if (msg.allows_text_input === false) {
+          $("chatInput").placeholder = "Full-duplex voice active — type here to log a quick manual note + still...";
+          $("chatSubmitBtn").textContent = "Log Note";
+        }
         const cs = st.context_stats || {};
         $("contextBadge").textContent = `${cs.documents_total || 0} docs · ${cs.milestones_indexed || 0} milestones · ${cs.tickets_indexed || 0} tickets`;
         $("outputPath").textContent = st.output_dir || "";
@@ -731,7 +750,7 @@
         lastTranscriptSpeaker = null;
       } else if (msg.type === "transcript") {
         const kind = msg.speaker === "User" ? "user" : "interviewer";
-        appendFeedItem(kind, msg.speaker, msg.text, msg.session_time);
+        appendFeedItem(kind, msg.speaker, msg.text, msg.session_time, msg.transcript_id || "");
       } else if (msg.type === "tool_activity") {
         appendFeedItem("tool", "Tool", `[${msg.tool}] ${msg.summary}`, "");
       } else if (msg.type === "note_logged" || msg.type === "note_updated") {

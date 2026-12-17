@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Local Gemini Live interviewer server for interactive product-feedback sessions.
 
+Defaults to `gemini-live-duplex-1` over the Live Interactions API for true
+full-duplex parallel audio/video/speech and overlapping dialogue, and also
+supports classic `BidiGenerateContent` Live models (such as `gemini-4-live`)
+via `--model`.
+
 Serves a single-file Chromium UI over HTTP and bridges mic audio (16 kHz PCM),
 screen frames (1 FPS JPEG + on-demand full-res PNG stills), product context
 tools, and structured feedback note recording over WebSockets on 127.0.0.1.
@@ -15,7 +20,6 @@ import datetime as dt
 import json
 import logging
 import os
-import re
 import subprocess
 import sys
 import uuid
@@ -33,14 +37,35 @@ if str(SCRIPT_DIR) not in sys.path:
 from live_context import ContextConfig, ProductContextIndex
 from live_store import LiveSessionStore
 
-DEFAULT_LIVE_MODEL = os.environ.get("GEMINI_LIVE_MODEL", "gemini-4-live")
+DEFAULT_LIVE_MODEL = os.environ.get("GEMINI_LIVE_MODEL", "gemini-live-duplex-1")
 DEFAULT_PROMPT_FILE = REPO_ROOT / "prompts" / "08-live-interviewer.md"
 UI_HTML_FILE = SCRIPT_DIR / "live_ui.html"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 MAX_WS_MESSAGE_BYTES = 16 * 1024 * 1024  # 16 MB for full-res 4K PNG stills
 
+INTERACTIONS_MODELS = frozenset({"gemini-live-duplex-1", "gemini-live-1"})
+
 logger = logging.getLogger("live_session")
+
+
+def select_protocol(model: str, explicit_protocol: str = "auto") -> str:
+    """Choose 'interactions' (Live Interactions API) or 'bidi' (BidiGenerateContent)."""
+    choice = (explicit_protocol or "auto").strip().lower()
+    if choice in ("interactions", "bidi"):
+        return choice
+    norm = (model or "").strip().lower().removeprefix("models/")
+    if norm in INTERACTIONS_MODELS or "duplex" in norm or norm.startswith("gemini-live-"):
+        return "interactions"
+    return "bidi"
+
+
+def supports_discrete_text_input(model: str, protocol: str) -> bool:
+    """gemini-live-duplex-1 only accepts continuous audio/video streams, not discrete text."""
+    norm = (model or "").strip().lower().removeprefix("models/")
+    if protocol == "interactions" and "duplex" in norm:
+        return False
+    return True
 
 
 def load_env_file(path: Path) -> dict[str, str]:
@@ -148,18 +173,16 @@ def build_context_config(args: argparse.Namespace) -> ContextConfig:
     return cfg
 
 
-def build_tool_declarations(types_mod: Any) -> list[Any]:
-    """Return Gemini Live Tool declarations for product context and feedback logging."""
-    non_blocking = types_mod.Behavior.NON_BLOCKING
-    declarations = [
-        types_mod.FunctionDeclaration(
-            name="search_context",
-            description=(
+def tool_specs() -> list[dict[str, Any]]:
+    """Canonical tool definitions shared by Live Interactions and Bidi Live APIs."""
+    return [
+        {
+            "name": "search_context",
+            "description": (
                 "Search the loaded product baseline, milestones, prior tickets, and docs "
                 "for relevant details. Use this whenever a feature, issue, or spec comes up."
             ),
-            behavior=non_blocking,
-            parameters_json_schema={
+            "parameters": {
                 "type": "object",
                 "properties": {
                     "query": {"type": "string", "description": "Search terms or ticket/feature name."},
@@ -175,42 +198,39 @@ def build_tool_declarations(types_mod: Any) -> list[Any]:
                 },
                 "required": ["query"],
             },
-        ),
-        types_mod.FunctionDeclaration(
-            name="get_ticket",
-            description=(
+        },
+        {
+            "name": "get_ticket",
+            "description": (
                 "Retrieve full details, priority, and prior session notes for an existing "
                 "ticket ID (for example FB-033 or an external tracker ID)."
             ),
-            behavior=non_blocking,
-            parameters_json_schema={
+            "parameters": {
                 "type": "object",
                 "properties": {
                     "ticket_id": {"type": "string", "description": "Ticket identifier such as FB-033."}
                 },
                 "required": ["ticket_id"],
             },
-        ),
-        types_mod.FunctionDeclaration(
-            name="get_milestone",
-            description=(
+        },
+        {
+            "name": "get_milestone",
+            "description": (
                 "Retrieve the contract, scope, and acceptance criteria for a product milestone "
                 "or spec by slug or title."
             ),
-            behavior=non_blocking,
-            parameters_json_schema={
+            "parameters": {
                 "type": "object",
                 "properties": {
                     "name": {"type": "string", "description": "Milestone slug or partial title."}
                 },
                 "required": ["name"],
             },
-        ),
-        types_mod.FunctionDeclaration(
-            name="read_context_file",
-            description="Read a specific line range of an indexed context document.",
-            behavior=non_blocking,
-            parameters_json_schema={
+        },
+        {
+            "name": "read_context_file",
+            "description": "Read a specific line range of an indexed context document.",
+            "parameters": {
                 "type": "object",
                 "properties": {
                     "source": {"type": "string", "description": "Display path from search_context."},
@@ -219,16 +239,15 @@ def build_tool_declarations(types_mod: Any) -> list[Any]:
                 },
                 "required": ["source"],
             },
-        ),
-        types_mod.FunctionDeclaration(
-            name="log_feedback_note",
-            description=(
+        },
+        {
+            "name": "log_feedback_note",
+            "description": (
                 "Record a structured product-feedback observation (V001, V002, ...) and "
                 "automatically capture a full-resolution screenshot of the user's current screen. "
                 "Call this proactively as soon as a concrete issue, request, or bug is discussed."
             ),
-            behavior=non_blocking,
-            parameters_json_schema={
+            "parameters": {
                 "type": "object",
                 "properties": {
                     "title": {"type": "string", "description": "Concise finding title."},
@@ -283,15 +302,14 @@ def build_tool_declarations(types_mod: Any) -> list[Any]:
                 },
                 "required": ["title", "spoken_feedback"],
             },
-        ),
-        types_mod.FunctionDeclaration(
-            name="update_feedback_note",
-            description=(
+        },
+        {
+            "name": "update_feedback_note",
+            "description": (
                 "Update an existing logged note (e.g. V001) after follow-up Q&A clarifies "
                 "location, priority, desired change, or related ticket."
             ),
-            behavior=non_blocking,
-            parameters_json_schema={
+            "parameters": {
                 "type": "object",
                 "properties": {
                     "note_id": {"type": "string", "description": "Existing note ID like V001."},
@@ -315,15 +333,14 @@ def build_tool_declarations(types_mod: Any) -> list[Any]:
                 },
                 "required": ["note_id"],
             },
-        ),
-        types_mod.FunctionDeclaration(
-            name="record_decision",
-            description=(
+        },
+        {
+            "name": "record_decision",
+            "description": (
                 "Record an explicit owner decision settled during the conversation "
                 "(e.g. priority override, UX choice, or scope exclusion)."
             ),
-            behavior=non_blocking,
-            parameters_json_schema={
+            "parameters": {
                 "type": "object",
                 "properties": {
                     "topic": {"type": "string"},
@@ -334,15 +351,14 @@ def build_tool_declarations(types_mod: Any) -> list[Any]:
                 },
                 "required": ["topic", "decision"],
             },
-        ),
-        types_mod.FunctionDeclaration(
-            name="record_excluded_segment",
-            description=(
+        },
+        {
+            "name": "record_excluded_segment",
+            "description": (
                 "Mark a time segment as off-product or private (e.g. terminal, email, "
                 "or personal window) so downstream analysis excludes it."
             ),
-            behavior=non_blocking,
-            parameters_json_schema={
+            "parameters": {
                 "type": "object",
                 "properties": {
                     "reason": {"type": "string"},
@@ -350,7 +366,34 @@ def build_tool_declarations(types_mod: Any) -> list[Any]:
                 },
                 "required": ["reason"],
             },
-        ),
+        },
+    ]
+
+
+def build_interactions_tools() -> list[dict[str, Any]]:
+    """Build tool list for the Live Interactions API (`gemini-live-duplex-1`)."""
+    return [
+        {
+            "type": "function",
+            "name": spec["name"],
+            "description": spec["description"],
+            "parameters": spec["parameters"],
+        }
+        for spec in tool_specs()
+    ]
+
+
+def build_bidi_tool_declarations(types_mod: Any) -> list[Any]:
+    """Build Gemini Live Tool declarations for classic `BidiGenerateContent` models."""
+    non_blocking = types_mod.Behavior.NON_BLOCKING
+    declarations = [
+        types_mod.FunctionDeclaration(
+            name=spec["name"],
+            description=spec["description"],
+            behavior=non_blocking,
+            parameters_json_schema=spec["parameters"],
+        )
+        for spec in tool_specs()
     ]
     return [types_mod.Tool(function_declarations=declarations)]
 
@@ -363,26 +406,32 @@ class LiveInterviewBridge:
         *,
         api_key: str,
         model: str,
-        voice: Optional[str],
+        protocol: str = "auto",
+        voice: Optional[str] = None,
         system_instruction: str,
         context_index: ProductContextIndex,
         store: LiveSessionStore,
     ) -> None:
         self.api_key = api_key
         self.model = model
+        self.protocol = select_protocol(model, protocol)
+        self.allows_text_input = supports_discrete_text_input(model, self.protocol)
         self.voice = voice
         self.system_instruction = system_instruction
         self.context = context_index
         self.store = store
 
         self.browser_ws: Any = None
-        self.live_session: Any = None
+        self.live_session: Any = None  # AsyncSession (bidi) or InteractionWebSocketConnection (interactions)
+        self.interaction_id: Optional[str] = None
         self.live_task: Optional[asyncio.Task[Any]] = None
+        self.bg_tasks: set[asyncio.Task[Any]] = set()
         self.stop_live_event = asyncio.Event()
         self.paused = False
         self.resumption_handle: Optional[str] = None
         self.latest_jpeg: Optional[bytes] = None
         self._pending_stills: dict[str, asyncio.Future[tuple[bytes, str]]] = {}
+        self._transcript_speakers: dict[str, str] = {}
 
     async def send_json(self, payload: dict[str, Any]) -> None:
         if self.browser_ws is None:
@@ -545,15 +594,25 @@ class LiveInterviewBridge:
 
         return {"error": f"Unknown tool: {name}"}, "WHEN_IDLE"
 
+    def _spawn_bg(self, coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        self.bg_tasks.add(task)
+        task.add_done_callback(self.bg_tasks.discard)
+
     async def start_live(self) -> None:
         if self.live_task and not self.live_task.done():
             await self.send_json({"type": "status", "status": "connected", "message": "Already connected."})
             return
         self.stop_live_event.clear()
-        self.live_task = asyncio.create_task(self._run_live_loop())
+        if self.protocol == "interactions":
+            self.live_task = asyncio.create_task(self._run_interactions_loop())
+        else:
+            self.live_task = asyncio.create_task(self._run_bidi_loop())
 
     async def stop_live(self, *, finalize: bool = False) -> None:
         self.stop_live_event.set()
+        for task in list(self.bg_tasks):
+            task.cancel()
         if self.live_task and not self.live_task.done():
             self.live_task.cancel()
             try:
@@ -567,7 +626,11 @@ class LiveInterviewBridge:
             await self.send_json({"type": "session_finished", "files": files})
         await self.send_json({"type": "status", "status": "disconnected", "message": "Live session stopped."})
 
-    async def _run_live_loop(self) -> None:
+    # ------------------------------------------------------------------
+    # Live Interactions backend (`gemini-live-duplex-1` / `gemini-live-1`)
+    # ------------------------------------------------------------------
+
+    async def _run_interactions_loop(self) -> None:
         from google import genai
         from google.genai import types
 
@@ -575,7 +638,185 @@ class LiveInterviewBridge:
             api_key=self.api_key,
             http_options=types.HttpOptions(api_version="v1beta"),
         )
-        tools = build_tool_declarations(types)
+        tools = build_interactions_tools()
+        attempt = 0
+
+        try:
+            while not self.stop_live_event.is_set():
+                attempt += 1
+                await self.send_json(
+                    {
+                        "type": "status",
+                        "status": "connecting" if attempt == 1 else "reconnecting",
+                        "message": f"{'Connecting' if attempt == 1 else 'Reconnecting'} to {self.model} (Full-Duplex Live Interactions)...",
+                    }
+                )
+                try:
+                    if not self.interaction_id:
+                        create_kwargs: dict[str, Any] = {
+                            "model": self.model,
+                            "store": False,
+                            "system_instruction": self.system_instruction,
+                            "response_modalities": ["audio"],
+                            "tools": tools,
+                        }
+                        if self.voice:
+                            create_kwargs["generation_config"] = {
+                                "speech_config": {"voice": self.voice}
+                            }
+                        interaction = await client.aio.interactions.create(**create_kwargs)
+                        self.interaction_id = interaction.id
+
+                    async with client.aio.interactions.connect(self.interaction_id) as conn:
+                        self.live_session = conn
+                        await self.send_json(
+                            {
+                                "type": "status",
+                                "status": "connected",
+                                "message": (
+                                    f"Connected to {self.model} (Full-Duplex). "
+                                    "Parallel audio, screen video, and overlapping speech are active."
+                                ),
+                            }
+                        )
+
+                        async for event in conn.receive():
+                            await self._handle_interactions_event(conn, event)
+                            if self.stop_live_event.is_set():
+                                break
+                except asyncio.CancelledError:
+                    break
+                except Exception as exc:
+                    safe_err = redact_secret(f"{type(exc).__name__}: {exc}", self.api_key)
+                    logger.warning("Live Interactions error: %s", safe_err)
+                    self.live_session = None
+                    if self.stop_live_event.is_set():
+                        break
+                    if attempt <= 3:
+                        # Create a fresh interaction if the old one closed/errored
+                        self.interaction_id = None
+                        await self.send_json(
+                            {
+                                "type": "status",
+                                "status": "reconnecting",
+                                "message": f"Connection interrupted ({safe_err}); reconnecting...",
+                            }
+                        )
+                        await asyncio.sleep(1.5)
+                        continue
+                    await self.send_json(
+                        {
+                            "type": "status",
+                            "status": "error",
+                            "message": f"Live connection failed: {safe_err}",
+                        }
+                    )
+                    break
+                finally:
+                    self.live_session = None
+        finally:
+            try:
+                await client.aio.aclose()
+            except Exception:
+                pass
+
+    async def _handle_interactions_event(self, conn: Any, event: Any) -> None:
+        et = getattr(event, "event_type", "") or ""
+
+        if et == "output.audio.append":
+            b64 = getattr(event, "data", "") or ""
+            if b64:
+                try:
+                    await self.send_audio(base64.b64decode(b64))
+                except Exception:
+                    pass
+            return
+
+        if et == "output.audio.interrupt" or et == "output.audio.interrupted":
+            await self.send_json({"type": "interrupted"})
+            return
+
+        if et == "output.transcript.start":
+            tid = str(getattr(event, "transcript_id", "") or "")
+            source = str(getattr(event, "source", "") or "").lower()
+            speaker = "User" if source == "user" else "Interviewer"
+            if tid:
+                self._transcript_speakers[tid] = speaker
+            return
+
+        if et == "output.transcript.delta":
+            tid = str(getattr(event, "transcript_id", "") or "")
+            text = getattr(event, "text", "") or ""
+            ttype = str(getattr(event, "transcription_type", "final") or "final").lower()
+            if text and ttype != "interim":
+                speaker = self._transcript_speakers.get(tid, "Interviewer")
+                turn = self.store.append_transcript(speaker, text)
+                if turn:
+                    await self.send_json(
+                        {
+                            "type": "transcript",
+                            "speaker": speaker,
+                            "transcript_id": tid,
+                            "text": text,
+                            "session_time": turn.session_time,
+                        }
+                    )
+            return
+
+        if et == "output.transcript.stop":
+            tid = str(getattr(event, "transcript_id", "") or "")
+            speaker = self._transcript_speakers.pop(tid, None)
+            if speaker == "Interviewer":
+                await self.send_json({"type": "turn_complete"})
+            return
+
+        if et == "function_call":
+            call_id = str(getattr(event, "call_id", "") or getattr(event, "id", "") or "")
+            name = str(getattr(event, "name", "") or "")
+            raw_args = getattr(event, "arguments", None) or {}
+            args = dict(raw_args) if isinstance(raw_args, dict) else {}
+
+            async def _run_and_reply() -> None:
+                try:
+                    result_dict, _ = await self.execute_tool(name, args)
+                    await conn.send(
+                        {
+                            "event_type": "function_result",
+                            "call_id": call_id,
+                            "name": name,
+                            "result": result_dict,
+                        }
+                    )
+                except Exception as exc:
+                    safe_err = redact_secret(str(exc), self.api_key)
+                    logger.warning("Function call %s failed: %s", name, safe_err)
+
+            # Run asynchronously so full-duplex audio/video never stalls while capturing stills
+            self._spawn_bg(_run_and_reply())
+            return
+
+        if et == "error":
+            err_obj = getattr(event, "error", None)
+            msg = getattr(err_obj, "message", None) or repr(event)
+            safe_msg = redact_secret(str(msg), self.api_key)
+            logger.warning("Live Interactions server error: %s", safe_msg)
+            await self.send_json(
+                {"type": "tool_activity", "tool": "live_api", "summary": f"Server notice: {safe_msg}"}
+            )
+
+    # ------------------------------------------------------------------
+    # Classic BidiGenerateContent backend (`gemini-4-live`, `gemini-3.8-live`)
+    # ------------------------------------------------------------------
+
+    async def _run_bidi_loop(self) -> None:
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(
+            api_key=self.api_key,
+            http_options=types.HttpOptions(api_version="v1beta"),
+        )
+        tools = build_bidi_tool_declarations(types)
         attempt = 0
 
         while not self.stop_live_event.is_set():
@@ -623,7 +864,6 @@ class LiveInterviewBridge:
                         }
                     )
 
-                    # On fresh session start, invite Gemini to greet the user briefly
                     if attempt == 1 and not self.resumption_handle:
                         await session.send_client_content(
                             turns=types.Content(
@@ -640,12 +880,11 @@ class LiveInterviewBridge:
                             turn_complete=True,
                         )
 
-                    # AsyncSession.receive() yields one turn at a time; loop until stopped.
                     while not self.stop_live_event.is_set():
                         got_any = False
                         async for msg in session.receive():
                             got_any = True
-                            await self._handle_server_message(session, msg, types)
+                            await self._handle_bidi_message(session, msg, types)
                             if self.stop_live_event.is_set():
                                 break
                         if not got_any:
@@ -679,7 +918,7 @@ class LiveInterviewBridge:
             finally:
                 self.live_session = None
 
-    async def _handle_server_message(self, session: Any, msg: Any, types_mod: Any) -> None:
+    async def _handle_bidi_message(self, session: Any, msg: Any, types_mod: Any) -> None:
         if msg.session_resumption_update and msg.session_resumption_update.new_handle:
             self.resumption_handle = msg.session_resumption_update.new_handle
 
@@ -750,14 +989,69 @@ class LiveInterviewBridge:
             if sc.turn_complete:
                 await self.send_json({"type": "turn_complete"})
 
-    async def handle_browser_connection(self, websocket: Any) -> None:
-        from google.genai import types
+    # ------------------------------------------------------------------
+    # Unified forwarding from browser -> active Gemini Live backend
+    # ------------------------------------------------------------------
 
+    async def _forward_audio_pcm(self, pcm_bytes: bytes) -> None:
+        if self.live_session is None or self.paused or not pcm_bytes:
+            return
+        try:
+            if self.protocol == "interactions":
+                await self.live_session.send(
+                    {
+                        "event_type": "input.audio.append",
+                        "data": base64.b64encode(pcm_bytes).decode("ascii"),
+                    }
+                )
+            else:
+                from google.genai import types
+
+                await self.live_session.send_realtime_input(
+                    audio=types.Blob(data=pcm_bytes, mime_type="audio/pcm;rate=16000")
+                )
+        except Exception:
+            pass
+
+    async def _forward_video_jpeg(self, jpg_bytes: bytes, b64_str: str) -> None:
+        if self.live_session is None or self.paused or not jpg_bytes:
+            return
+        try:
+            if self.protocol == "interactions":
+                await self.live_session.send(
+                    {
+                        "event_type": "input.video.append",
+                        "data": b64_str,
+                    }
+                )
+            else:
+                from google.genai import types
+
+                await self.live_session.send_realtime_input(
+                    video=types.Blob(data=jpg_bytes, mime_type="image/jpeg")
+                )
+        except Exception:
+            pass
+
+    async def _forward_audio_stop(self) -> None:
+        if self.live_session is None:
+            return
+        try:
+            if self.protocol == "interactions":
+                await self.live_session.send({"event_type": "input.audio.stop"})
+            else:
+                await self.live_session.send_realtime_input(audio_stream_end=True)
+        except Exception:
+            pass
+
+    async def handle_browser_connection(self, websocket: Any) -> None:
         self.browser_ws = websocket
         await self.send_json(
             {
                 "type": "hello",
                 "state": self.store.snapshot_state(),
+                "protocol": self.protocol,
+                "allows_text_input": self.allows_text_input,
                 "live_connected": self.live_session is not None,
             }
         )
@@ -765,16 +1059,7 @@ class LiveInterviewBridge:
         try:
             async for message in websocket:
                 if isinstance(message, (bytes, bytearray)):
-                    if self.live_session is not None and not self.paused and message:
-                        try:
-                            await self.live_session.send_realtime_input(
-                                audio=types.Blob(
-                                    data=bytes(message),
-                                    mime_type="audio/pcm;rate=16000",
-                                )
-                            )
-                        except Exception:
-                            pass
+                    await self._forward_audio_pcm(bytes(message))
                     continue
 
                 try:
@@ -797,13 +1082,7 @@ class LiveInterviewBridge:
                         except Exception:
                             continue
                         self.latest_jpeg = jpg
-                        if self.live_session is not None:
-                            try:
-                                await self.live_session.send_realtime_input(
-                                    video=types.Blob(data=jpg, mime_type="image/jpeg")
-                                )
-                            except Exception:
-                                pass
+                        await self._forward_video_jpeg(jpg, b64)
                 elif mtype == "still_response":
                     req_id = str(data.get("request_id", ""))
                     fut = self._pending_stills.get(req_id)
@@ -852,33 +1131,61 @@ class LiveInterviewBridge:
                         await self.send_json({"type": "note_logged", "note": asdict(note)})
                 elif mtype == "text_message":
                     text = str(data.get("text") or "").strip()
-                    if text:
-                        turn = self.store.append_transcript("User", text)
-                        if turn:
-                            await self.send_json(
+                    if not text:
+                        continue
+                    if not self.allows_text_input:
+                        # gemini-live-duplex-1 does not accept discrete text; save as a quick note with still
+                        next_id = f"V{len(self.store.note_order) + 1:03d}"
+                        still_fn = await self.request_full_still(label=next_id)
+                        note = self.store.log_feedback_note(
+                            title=text[:80],
+                            spoken_feedback=text,
+                            still_filename=still_fn,
+                        )
+                        await self.send_json({"type": "note_logged", "note": asdict(note)})
+                        await self.send_json(
+                            {
+                                "type": "tool_activity",
+                                "tool": "note",
+                                "summary": f"Saved typed note as {note.note_id} (speak aloud for {self.model} full-duplex voice).",
+                            }
+                        )
+                        continue
+
+                    turn = self.store.append_transcript("User", text)
+                    if turn:
+                        await self.send_json(
+                            {
+                                "type": "transcript",
+                                "speaker": "User",
+                                "text": text,
+                                "session_time": turn.session_time,
+                            }
+                        )
+                    if self.live_session is not None:
+                        if self.protocol == "interactions":
+                            await self.live_session.send(
                                 {
-                                    "type": "transcript",
-                                    "speaker": "User",
-                                    "text": text,
-                                    "session_time": turn.session_time,
+                                    "event_type": "input",
+                                    "content": [{"type": "text", "text": text}],
                                 }
                             )
-                        if self.live_session is not None:
+                        else:
+                            from google.genai import types
+
                             await self.live_session.send_client_content(
                                 turns=types.Content(role="user", parts=[types.Part(text=text)]),
                                 turn_complete=True,
                             )
                 elif mtype == "audio_end":
-                    if self.live_session is not None:
-                        try:
-                            await self.live_session.send_realtime_input(audio_stream_end=True)
-                        except Exception:
-                            pass
+                    await self._forward_audio_stop()
                 elif mtype == "pause":
                     self.paused = bool(data.get("paused"))
                     reason = str(data.get("reason") or "").strip()
-                    if self.paused and reason:
-                        self.store.record_excluded_segment(reason=reason)
+                    if self.paused:
+                        await self._forward_audio_stop()
+                        if reason:
+                            self.store.record_excluded_segment(reason=reason)
                     await self.send_json(
                         {
                             "type": "tool_activity",
@@ -909,6 +1216,12 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         "--model",
         default=DEFAULT_LIVE_MODEL,
         help=f"Gemini Live model ID (default: {DEFAULT_LIVE_MODEL}).",
+    )
+    parser.add_argument(
+        "--protocol",
+        choices=["auto", "interactions", "bidi"],
+        default="auto",
+        help="Live API transport protocol (default: auto; uses 'interactions' for gemini-live-duplex-1 / gemini-live-1).",
     )
     parser.add_argument(
         "--voice",
@@ -957,8 +1270,10 @@ async def run_server(args: argparse.Namespace) -> None:
     startup_brief = context_index.build_startup_brief()
     system_instruction = f"{base_prompt}\n\n---\n\n{startup_brief}"
 
+    protocol = select_protocol(args.model, args.protocol)
+
     if args.check_context:
-        print(json.dumps(stats, indent=2))
+        print(json.dumps({**stats, "model": args.model, "protocol": protocol}, indent=2))
         print(f"System instruction chars: {len(system_instruction)} (~{len(system_instruction) // 4} tokens)")
         return
 
@@ -982,6 +1297,7 @@ async def run_server(args: argparse.Namespace) -> None:
     bridge = LiveInterviewBridge(
         api_key=api_key,
         model=args.model,
+        protocol=protocol,
         voice=(args.voice or "").strip() or None,
         system_instruction=system_instruction,
         context_index=context_index,
@@ -1009,7 +1325,10 @@ async def run_server(args: argparse.Namespace) -> None:
             )
 
         if path == "/api/info":
-            body = json.dumps(store.snapshot_state(), ensure_ascii=False).encode("utf-8")
+            body = json.dumps(
+                {**store.snapshot_state(), "protocol": protocol},
+                ensure_ascii=False,
+            ).encode("utf-8")
             return Response(
                 200,
                 "OK",
@@ -1039,14 +1358,14 @@ async def run_server(args: argparse.Namespace) -> None:
 
     url = f"http://{args.host}:{args.port}/"
     print(f"Live interviewer ready for product: {context_cfg.product}")
-    print(f"  Model:   {args.model}")
+    print(f"  Model:    {args.model} (protocol={protocol})")
     print(
-        f"  Context: {stats['documents_total']} docs, "
+        f"  Context:  {stats['documents_total']} docs, "
         f"{stats['milestones_indexed']} milestones, {stats['tickets_indexed']} tickets "
         f"(~{len(system_instruction) // 4} startup tokens)"
     )
-    print(f"  Output:  {store.output_dir}")
-    print(f"  Open UI: {url}")
+    print(f"  Output:   {store.output_dir}")
+    print(f"  Open UI:  {url}")
     print("Press Ctrl+C to stop and finalize session files.")
 
     if args.open:

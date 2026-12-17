@@ -268,6 +268,72 @@ class LiveSessionHelperTests(unittest.TestCase):
 
             asyncio.run(_run())
 
+    def test_protocol_selection_defaults_to_duplex_interactions(self) -> None:
+        self.assertEqual(live_session.DEFAULT_LIVE_MODEL, "gemini-live-duplex-1")
+        self.assertEqual(live_session.select_protocol("gemini-live-duplex-1"), "interactions")
+        self.assertEqual(live_session.select_protocol("gemini-live-1"), "interactions")
+        self.assertEqual(live_session.select_protocol("gemini-4-live"), "bidi")
+        self.assertFalse(live_session.supports_discrete_text_input("gemini-live-duplex-1", "interactions"))
+        self.assertTrue(live_session.supports_discrete_text_input("gemini-4-live", "bidi"))
+        tools = live_session.build_interactions_tools()
+        names = {t["name"] for t in tools}
+        self.assertTrue({"search_context", "get_ticket", "get_milestone", "log_feedback_note"}.issubset(names))
+
+    def test_interactions_event_handler_handles_transcripts_and_function_calls(self) -> None:
+        class DummyEvent:
+            def __init__(self, **kw):
+                self.__dict__.update(kw)
+
+        class DummyConn:
+            def __init__(self):
+                self.sent = []
+
+            async def send(self, payload):
+                self.sent.append(payload)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            baseline = root / "base.md"
+            baseline.write_text("# Demo\nPromise: reliable triage.\n", encoding="utf-8")
+            cfg = live_context.ContextConfig(product="Demo", baseline_paths=[baseline])
+            idx = live_context.ProductContextIndex(cfg)
+            store = live_store.LiveSessionStore(root / "out", product="Demo", model="gemini-live-duplex-1")
+            bridge = live_session.LiveInterviewBridge(
+                api_key="dummy-key",
+                model="gemini-live-duplex-1",
+                system_instruction="Test",
+                context_index=idx,
+                store=store,
+            )
+            bridge.latest_jpeg = b"\xff\xd8\xff\xe0fakejpeg"
+            conn = DummyConn()
+
+            async def _run() -> None:
+                await bridge._handle_interactions_event(
+                    conn, DummyEvent(event_type="output.transcript.start", transcript_id="tr_0", source="user")
+                )
+                await bridge._handle_interactions_event(
+                    conn, DummyEvent(event_type="output.transcript.delta", transcript_id="tr_0", text="Checking step 4.", transcription_type="final")
+                )
+                await bridge._handle_interactions_event(
+                    conn,
+                    DummyEvent(
+                        event_type="function_call",
+                        call_id="call_1",
+                        name="log_feedback_note",
+                        arguments={"title": "Missing badge", "spoken_feedback": "No badge shown."},
+                    ),
+                )
+                if bridge.bg_tasks:
+                    await asyncio.gather(*list(bridge.bg_tasks))
+
+            asyncio.run(_run())
+            self.assertEqual(len(store.note_order), 1)
+            self.assertEqual(len(conn.sent), 1)
+            self.assertEqual(conn.sent[0]["event_type"], "function_result")
+            self.assertEqual(conn.sent[0]["call_id"], "call_1")
+            self.assertTrue(conn.sent[0]["result"]["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

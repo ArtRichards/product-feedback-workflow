@@ -261,6 +261,9 @@ milestones/specs, and prior feedback sessions, and start the local server:
 ```
 
 In Chromium, click **Share Screen** (monitor, window, or tab) and **Start Session**.
+By default this connects to **`gemini-live-duplex-1`** over the Live Interactions
+API for true full-duplex parallel audio/video/speech and overlapping dialogue
+(pass `--model gemini-4-live` if you prefer classic turn-based `BidiGenerateContent`).
 Gemini acts as an active interviewer grounded in your loaded baseline, milestones,
 and prior tickets, calling local lookup tools on demand and logging structured
 `V001`… observations with full-resolution PNG stills into `<output-dir>/`.
