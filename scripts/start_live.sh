@@ -1,13 +1,36 @@
 #!/usr/bin/env bash
-# Launch the Gemini Live product-feedback interviewer with automatic venv and
-# .env.local discovery.
+# Launch the Gemini Live product-feedback interviewer with automatic venv,
+# .env.local, and output-directory discovery (generic, product-agnostic).
+#
+# Defaults:
+#   - Model/protocol: gemini-live-duplex-1 via Live Interactions API (true
+#     full-duplex parallel audio/video/speech + overlapping dialogue).
+#     Pass `--model gemini-4-live` for classic BidiGenerateContent.
+#   - Python venv:    $PRODUCT_FEEDBACK_PYTHON, then <repo>/.venv, then
+#                     ~/opt/product-feedback-workflow/.venv, then python3.
+#   - Credentials:    $PRODUCT_FEEDBACK_ENV_FILE or <repo>/.env.local
+#                     (passed via --env-file; secrets are never printed).
+#   - Output dir:     <manifest_dir>/live-YYYY-MM-DD_HHMMSS/ when a manifest
+#                     is given (else <repo>/sessions/live-YYYY-MM-DD_HHMMSS/),
+#                     writing live-observations.md, live-transcript.md,
+#                     live-notes.json, live-events.jsonl, and frames/*.png.
+#   - Browser UI:     Opens http://127.0.0.1:8765/ unless --no-open is passed.
+#
+# Context manifest scopes (see scripts/live-context.example.json):
+#   baseline, foundations, milestones (active specs prioritized by mtime and
+#   project subfolder), tickets, code (read-only), docs, session_notes.
 #
 # Usage:
 #   ./scripts/start_live.sh /path/to/live-context.json [extra live_session.py args...]
 #   ./scripts/start_live.sh --context-manifest /path/to/live-context.json --output-dir /path/to/out
+#   ./scripts/start_live.sh /path/to/live-context.json --check-context
 #   LIVE_CONTEXT_MANIFEST=/path/to/live-context.json ./scripts/start_live.sh
 #
-# Pass --no-open to suppress automatically opening the browser UI.
+# Environment variables:
+#   PRODUCT_FEEDBACK_PYTHON   Override Python interpreter path.
+#   PRODUCT_FEEDBACK_ENV_FILE Override .env.local path.
+#   LIVE_CONTEXT_MANIFEST     Default manifest path if none is passed.
+#   GEMINI_LIVE_MODEL         Override default Live model ID.
 
 set -euo pipefail
 
