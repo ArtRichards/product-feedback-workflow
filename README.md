@@ -132,6 +132,7 @@ exact `gs://bucket/object` URI or a local file instead.
 | Local recording → GCS (preferred) | Inspect/remux if needed, upload with `gcloud storage cp`, then pass the resulting `gs://` URI to the video helper |
 | Existing GCS object | Pass the exact `gs://bucket/object` URI to the helper; no local download/re-upload |
 | Local → temporary Gemini upload (alternative) | Pass a local path to the helper; this uses the Files API, not the GCS bucket |
+| Live interactive walkthrough (screen + voice) | Run `scripts/live_session.py` with a product context manifest; converse with Gemini Live in Chromium to log `live-observations.md`, `live-transcript.md`, and full-res `frames/*.png` |
 | Transcript/notes only | Read text directly, or extract HTML, then use the analysis/report prompts |
 
 Passing a local path to `analyze_video.py` does **not** upload it to GCS.
@@ -143,6 +144,7 @@ The GCS path includes an explicit upload step before calling the helper.
 |-------|--------------|----------------|
 | Prepare video input | Inspect a local recording, remux a copy if appropriate, upload to a new private GCS object; skip upload for existing GCS input | [WORKFLOW.md](WORKFLOW.md), ffprobe/ffmpeg, gcloud |
 | Ingest video | Register the GCS object and extract speech, visible behavior, UI locations, and timestamps | [Prompt 0](prompts/00-ingest-video.md), `scripts/analyze_video.py` |
+| Live interviewer (alternative to video ingest) | Converse over mic + Chromium screen share with product baseline, milestones, and tickets loaded; logs `V001`… notes and full-res PNG stills | [Prompt 8](prompts/08-live-interviewer.md), `scripts/live_session.py` |
 | Prepare text, when supplied | Read notes/text directly; extract HTML only if needed; reconcile with video evidence | `scripts/extract_transcript.py` |
 | Check source evidence | Correct uncertain labels, timing, or speech using authorized source review and temporary frame/audio checks as needed | [WORKFLOW.md](WORKFLOW.md), [TOOLS.md](TOOLS.md#temporary-verification-and-optional-screenshot-export) |
 | Analyze feedback | Identify findings, priorities, evidence, and dependencies | [Prompt 1](prompts/01-extract-todos.md) |
@@ -236,7 +238,35 @@ the report, but not credentials or a command-by-command log.
 - `prompts/` — video ingestion, detailed feedback analysis, report-writing,
   optional screenshot and UX-wireframe prompts.
 - `scripts/` — GCS consent helper, HTML extraction, video analysis, frame
-  extraction, and Deepgram transcription.
+  extraction, Deepgram transcription, and the live interviewer server/UI
+  (`live_session.py`, `live_context.py`, `live_store.py`, `live_ui.html`).
+
+## Live interviewer mode
+
+To walk through a product interactively instead of uploading a recording, copy
+[`scripts/live-context.example.json`](scripts/live-context.example.json)
+to a private path outside this repository, point it at your product baseline,
+milestones/specs, and prior feedback sessions, and start the local server:
+
+```bash
+# Dry-run context check (no API call)
+.venv/bin/python scripts/live_session.py \
+  --context-manifest /path/to/live-context.json --check-context
+
+# Start local interviewer UI on http://127.0.0.1:8765/
+.venv/bin/python scripts/live_session.py \
+  --context-manifest /path/to/live-context.json \
+  --env-file .env.local \
+  --output-dir sessions/live-2026-12-17 --open
+```
+
+In Chromium, click **Share Screen** (monitor, window, or tab) and **Start Session**.
+Gemini acts as an active interviewer grounded in your loaded baseline, milestones,
+and prior tickets, calling local lookup tools on demand and logging structured
+`V001`… observations with full-resolution PNG stills into `<output-dir>/`.
+When you click **End & Save**, feed `<output-dir>/live-observations.md`,
+`live-transcript.md`, and `frames/` into Prompts 1–4 to write the final
+`product-feedback-<DATE>.md` report.
 - `tests/` — offline helper tests; run `python3 -B -m unittest discover -v`.
   These do not read real credentials or call Google or Deepgram services.
 - `sessions/` — local session outputs. Ignored by git by default because they

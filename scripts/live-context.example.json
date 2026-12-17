@@ -1,0 +1,16 @@
+{
+  "product": "Example Product",
+  "session_notes": "Reviewing local build on feature branch. Fictional test data only.",
+  "baseline": [
+    "/path/to/product-baseline.md"
+  ],
+  "milestones": [
+    "/path/to/app-repo/specs"
+  ],
+  "tickets": [
+    "/path/to/prior-feedback-sessions"
+  ],
+  "docs": [
+    "/path/to/additional-docs"
+  ]
+}
