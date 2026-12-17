@@ -4,11 +4,20 @@
   "baseline": [
     "/path/to/product-baseline.md"
   ],
+  "foundations": [
+    "/path/to/app-repo/specs/charter.md",
+    "/path/to/app-repo/specs/design-principles.md"
+  ],
   "milestones": [
     "/path/to/app-repo/specs"
   ],
   "tickets": [
     "/path/to/prior-feedback-sessions"
+  ],
+  "code": [
+    "/path/to/app-repo/src",
+    "/path/to/app-repo/app",
+    "/path/to/app-repo/prompts"
   ],
   "docs": [
     "/path/to/additional-docs"

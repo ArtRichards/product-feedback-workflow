@@ -163,12 +163,16 @@ def build_context_config(args: argparse.Namespace) -> ContextConfig:
 
     for p in args.baseline or []:
         cfg.baseline_paths.append(Path(p).expanduser().resolve())
+    for p in args.foundations or []:
+        cfg.foundation_paths.append(Path(p).expanduser().resolve())
     for p in args.milestones or []:
         cfg.milestone_paths.append(Path(p).expanduser().resolve())
     for p in args.tickets or []:
         cfg.ticket_paths.append(Path(p).expanduser().resolve())
     for p in args.docs or []:
         cfg.doc_paths.append(Path(p).expanduser().resolve())
+    for p in args.code or []:
+        cfg.code_paths.append(Path(p).expanduser().resolve())
 
     return cfg
 
@@ -188,7 +192,7 @@ def tool_specs() -> list[dict[str, Any]]:
                     "query": {"type": "string", "description": "Search terms or ticket/feature name."},
                     "scope": {
                         "type": "string",
-                        "enum": ["all", "baseline", "milestones", "tickets", "docs"],
+                        "enum": ["all", "baseline", "foundations", "milestones", "tickets", "docs", "code"],
                         "description": "Optional scope filter (default: all).",
                     },
                     "limit": {
@@ -225,6 +229,52 @@ def tool_specs() -> list[dict[str, Any]]:
                     "name": {"type": "string", "description": "Milestone slug or partial title."}
                 },
                 "required": ["name"],
+            },
+        },
+        {
+            "name": "list_recent_specs",
+            "description": (
+                "List active (or archived) specs and milestones ordered by date modified "
+                "(newest first), optionally filtered by project subfolder name."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "project": {
+                        "type": "string",
+                        "description": "Optional spec project subfolder filter (e.g. feedback-review, root).",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Max specs to return (1-50, default 20).",
+                    },
+                    "include_archived": {
+                        "type": "boolean",
+                        "description": "Include archived specs (default false).",
+                    },
+                },
+            },
+        },
+        {
+            "name": "search_code",
+            "description": (
+                "Search the read-only application source code (routes, components, prompts, "
+                "backend handlers, UI labels) to verify what the product currently does or can do."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Code symbol, UI label, route, or string to find."},
+                    "path_prefix": {
+                        "type": "string",
+                        "description": "Optional path filter (e.g. 'src/', 'app/', 'prompts/').",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Max matching snippets (1-20, default 10).",
+                    },
+                },
+                "required": ["query"],
             },
         },
         {
@@ -509,6 +559,39 @@ class LiveInterviewBridge:
                     "type": "tool_activity",
                     "tool": name,
                     "summary": f"Looked up milestone {mname} ({'found' if res.get('found') else 'not found'})",
+                }
+            )
+            return res, "WHEN_IDLE"
+
+        if name == "list_recent_specs":
+            proj = str(args.get("project", ""))
+            res = self.context.list_recent_specs(
+                project=proj,
+                limit=int(args.get("limit", 20) or 20),
+                include_archived=bool(args.get("include_archived", False)),
+            )
+            await self.send_json(
+                {
+                    "type": "tool_activity",
+                    "tool": name,
+                    "summary": f"Listed {res.get('count', 0)} recent specs (project={proj or 'all'})",
+                }
+            )
+            return res, "WHEN_IDLE"
+
+        if name == "search_code":
+            q = str(args.get("query", ""))
+            pref = str(args.get("path_prefix", ""))
+            res = self.context.search_code(
+                query=q,
+                path_prefix=pref,
+                limit=int(args.get("limit", 10) or 10),
+            )
+            await self.send_json(
+                {
+                    "type": "tool_activity",
+                    "tool": name,
+                    "summary": f"Searched code for {q!r} ({res.get('count', 0)} matches)",
                 }
             )
             return res, "WHEN_IDLE"
@@ -1208,9 +1291,11 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         help="Path to a local JSON manifest defining baseline, milestones, tickets, and docs.",
     )
     parser.add_argument("--baseline", action="append", help="Product baseline/promise file or dir (repeatable).")
-    parser.add_argument("--milestones", action="append", help="Milestone specs file or dir (repeatable).")
+    parser.add_argument("--foundations", action="append", help="Product foundation / charter / design-principles file or dir (repeatable).")
+    parser.add_argument("--milestones", action="append", help="Agent-playbook specs / milestones file or dir (repeatable).")
     parser.add_argument("--tickets", action="append", help="Prior feedback reports/triage/tickets file or dir (repeatable).")
-    parser.add_argument("--docs", action="append", help="Additional read-only docs/repo dir (repeatable).")
+    parser.add_argument("--docs", action="append", help="Additional read-only docs dir (repeatable).")
+    parser.add_argument("--code", action="append", help="Read-only source code dir/files for code verification (repeatable).")
     parser.add_argument("--session-notes", help="Short context note for today's build/focus.")
     parser.add_argument(
         "--model",
@@ -1360,9 +1445,10 @@ async def run_server(args: argparse.Namespace) -> None:
     print(f"Live interviewer ready for product: {context_cfg.product}")
     print(f"  Model:    {args.model} (protocol={protocol})")
     print(
-        f"  Context:  {stats['documents_total']} docs, "
-        f"{stats['milestones_indexed']} milestones, {stats['tickets_indexed']} tickets "
-        f"(~{len(system_instruction) // 4} startup tokens)"
+        f"  Context:  {stats['documents_total']} docs "
+        f"({stats.get('active_specs', 0)} active specs across {len(stats.get('spec_projects', []))} projects, "
+        f"{stats['tickets_indexed']} tickets, {stats.get('code_files_indexed', 0)} code files; "
+        f"~{len(system_instruction) // 4} startup tokens)"
     )
     print(f"  Output:   {store.output_dir}")
     print(f"  Open UI:  {url}")

@@ -119,7 +119,7 @@ class LiveContextTests(unittest.TestCase):
 
         self.assertIn("ExampleApp", brief)
         self.assertIn("Reviewing branch priority-index", brief)
-        self.assertIn("priority-index (active)", brief)
+        self.assertIn("priority-index (active [", brief)
         self.assertIn("FB-033", brief)
         self.assertIn("FB-008", brief)
 
@@ -156,6 +156,64 @@ class LiveContextTests(unittest.TestCase):
         ok = idx.read_context_file("architecture.md", start_line=1, end_line=10)
         self.assertTrue(ok["found"])
         self.assertIn("SSE", ok["content"])
+
+    def test_foundations_subproject_specs_recency_and_code_search(self) -> None:
+        import os
+
+        # Create subproject spec, newer spec, INDEX.md, foundation doc, and source code
+        subproj = self.specs_dir / "feedback-review"
+        subproj.mkdir()
+        newer = subproj / "facts-per-person.md"
+        newer.write_text("# Facts Per Person\n\nNew active spec in subproject.\n", encoding="utf-8")
+        older = self.specs_dir / "old-spec.md"
+        older.write_text("# Old Spec\n\nOlder root spec.\n", encoding="utf-8")
+        os.utime(older, (1700000000, 1700000000))
+        os.utime(newer, (1800000000, 1800000000))
+
+        (self.specs_dir / "INDEX.md").write_text(
+            "## Project — feedback-review\n- [feedback-review/facts-per-person.md](feedback-review/facts-per-person.md) — Updated 2026-12-08.\n\n"
+            "## Archived\n- [archive/old.md](archive/old.md)\n",
+            encoding="utf-8",
+        )
+        foundation = self.root / "charter.md"
+        foundation.write_text("# Product Charter\n\nCore foundation goals.\n", encoding="utf-8")
+
+        src_dir = self.root / "src"
+        src_dir.mkdir()
+        (src_dir / "checks.ts").write_text(
+            "export function renderCheckBanner(pendingCount: number) {\n"
+            "  return `Updating checks (${pendingCount})`;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+
+        cfg = live_context.ContextConfig(
+            product="ExampleApp",
+            baseline_paths=[self.baseline],
+            foundation_paths=[foundation],
+            milestone_paths=[self.specs_dir],
+            ticket_paths=[self.tickets_dir],
+            code_paths=[src_dir],
+        )
+        idx = live_context.ProductContextIndex(cfg)
+        brief = idx.build_startup_brief()
+        self.assertIn("Product foundations", brief)
+        self.assertIn("Active Specs & Projects Map", brief)
+        self.assertNotIn("archive/old.md", brief)
+        self.assertIn("Source code indexed", brief)
+
+        recent = idx.list_recent_specs(limit=10)
+        self.assertIn("feedback-review", recent["projects"])
+        self.assertEqual(recent["specs"][0]["project"], "feedback-review")
+        self.assertIn("facts-per-person", recent["specs"][0]["slug"])
+
+        filtered = idx.list_recent_specs(project="feedback-review")
+        self.assertEqual(filtered["count"], 1)
+
+        code_hits = idx.search_code("renderCheckBanner", path_prefix="src/")
+        self.assertEqual(code_hits["count"], 1)
+        self.assertEqual(code_hits["matches"][0]["line"], 1)
+        self.assertIn("checks.ts", code_hits["matches"][0]["source"])
 
 
 class LiveStoreTests(unittest.TestCase):

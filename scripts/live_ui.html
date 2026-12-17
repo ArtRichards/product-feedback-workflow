@@ -725,7 +725,7 @@
           $("chatSubmitBtn").textContent = "Log Note";
         }
         const cs = st.context_stats || {};
-        $("contextBadge").textContent = `${cs.documents_total || 0} docs · ${cs.milestones_indexed || 0} milestones · ${cs.tickets_indexed || 0} tickets`;
+        $("contextBadge").textContent = `${cs.active_specs || cs.milestones_indexed || 0} active specs · ${cs.tickets_indexed || 0} tickets · ${cs.code_files_indexed || 0} code files`;
         $("outputPath").textContent = st.output_dir || "";
         (st.notes || []).forEach(renderNoteCard);
         (st.decisions || []).forEach(renderDecision);
