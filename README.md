@@ -250,15 +250,15 @@ milestones/specs, and prior feedback sessions, and start the local server:
 
 ```bash
 # Dry-run context check (no API call)
-.venv/bin/python scripts/live_session.py \
-  --context-manifest /path/to/live-context.json --check-context
+./scripts/start_live.sh /path/to/live-context.json --check-context
 
-# Start local interviewer UI on http://127.0.0.1:8765/
-.venv/bin/python scripts/live_session.py \
-  --context-manifest /path/to/live-context.json \
-  --env-file .env.local \
-  --output-dir sessions/live-2026-12-17 --open
+# Start local interviewer UI on http://127.0.0.1:8765/ (auto-finds .venv and .env.local)
+./scripts/start_live.sh /path/to/live-context.json
 ```
+
+`scripts/start_live.sh` writes session outputs to a timestamped
+`live-YYYY-MM-DD_HHMMSS/` folder beside your manifest unless `--output-dir` is
+given, and opens the browser UI unless `--no-open` is passed.
 
 In Chromium, click **Share Screen** (monitor, window, or tab) and **Start Session**.
 By default this connects to **`gemini-live-duplex-1`** over the Live Interactions

@@ -392,6 +392,14 @@ class LiveSessionHelperTests(unittest.TestCase):
             self.assertEqual(conn.sent[0]["call_id"], "call_1")
             self.assertTrue(conn.sent[0]["result"]["ok"])
 
+    def test_start_live_script_syntax(self) -> None:
+        import subprocess
+
+        script = SCRIPTS_DIR / "start_live.sh"
+        self.assertTrue(script.is_file())
+        proc = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
