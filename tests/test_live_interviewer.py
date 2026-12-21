@@ -74,7 +74,9 @@ class LiveContextTests(unittest.TestCase):
         # Blocked secret file inside docs dir should never be indexed
         self.docs_dir = self.root / "docs"
         self.docs_dir.mkdir()
-        (self.docs_dir / ".env.local").write_text("GEMINI_API_KEY=FAKE_TEST_SECRET_VALUE\n", encoding="utf-8")
+        (self.docs_dir / ".env.local").write_text(
+            "GEMINI_API_KEY=FAKE_TEST_SECRET_VALUE\n", encoding="utf-8"
+        )
         (self.docs_dir / "architecture.md").write_text(
             "# Architecture\n\nThe check runner updates banner counts via SSE.\n",
             encoding="utf-8",
@@ -112,16 +114,17 @@ class LiveContextTests(unittest.TestCase):
             self.assertNotIn(".env", doc.display_path)
             self.assertNotIn("FAKE_TEST_SECRET_VALUE", doc.text)
 
-    def test_startup_brief_includes_baseline_milestones_and_tickets(self) -> None:
+    def test_startup_brief_excludes_catalogues_but_keeps_product_and_goal(self) -> None:
         cfg = live_context.ContextConfig.from_manifest(self.manifest)
         idx = live_context.ProductContextIndex(cfg)
         brief = idx.build_startup_brief()
 
         self.assertIn("ExampleApp", brief)
         self.assertIn("Reviewing branch priority-index", brief)
-        self.assertIn("priority-index (active [", brief)
-        self.assertIn("FB-033", brief)
-        self.assertIn("FB-008", brief)
+        self.assertNotIn("priority-index (active [", brief)
+        self.assertIn("review packets", brief)
+        self.assertNotIn("FB-033", brief)
+        self.assertNotIn("FB-008", brief)
 
     def test_ticket_milestone_and_search_tools(self) -> None:
         cfg = live_context.ContextConfig.from_manifest(self.manifest)
@@ -197,10 +200,10 @@ class LiveContextTests(unittest.TestCase):
         )
         idx = live_context.ProductContextIndex(cfg)
         brief = idx.build_startup_brief()
-        self.assertIn("Product foundations", brief)
-        self.assertIn("Active Specs & Projects Map", brief)
+        self.assertIn("Core foundation goals", brief)
+        self.assertNotIn("Active Specs & Projects Map", brief)
         self.assertNotIn("archive/old.md", brief)
-        self.assertIn("Source code indexed", brief)
+        self.assertNotIn("Source code indexed", brief)
 
         recent = idx.list_recent_specs(limit=10)
         self.assertIn("feedback-review", recent["projects"])
@@ -249,11 +252,17 @@ class LiveStoreTests(unittest.TestCase):
         )
         self.assertEqual(note.note_id, "V001")
 
-        updated = store.update_feedback_note("V001", priority_hint="P0", open_questions="Confirm Escape key behavior.")
+        updated = store.update_feedback_note(
+            "V001", priority_hint="P0", open_questions="Confirm Escape key behavior."
+        )
         self.assertIsNotNone(updated)
         self.assertEqual(updated.priority_hint, "P0")
 
-        store.record_decision(topic="Filter apply button", decision="Add explicit Apply button", related_note_id="V001")
+        store.record_decision(
+            topic="Filter apply button",
+            decision="Add explicit Apply button",
+            related_note_id="V001",
+        )
         store.record_excluded_segment(reason="Opened terminal", time_range="00:02:10-00:02:40")
         store.append_transcript("User", "Let's look at Step 4.")
         store.append_transcript("User", "The filter drawer keeps closing.")
@@ -326,16 +335,19 @@ class LiveSessionHelperTests(unittest.TestCase):
 
             asyncio.run(_run())
 
-    def test_protocol_selection_defaults_to_duplex_interactions(self) -> None:
-        self.assertEqual(live_session.DEFAULT_LIVE_MODEL, "gemini-live-duplex-1")
+    def test_protocol_selection_defaults_to_openai_and_preserves_gemini(self) -> None:
+        self.assertEqual(live_session.DEFAULT_LIVE_MODEL, "gpt-live-1.2")
+        self.assertEqual(live_session.select_protocol("gpt-live-1.2"), "webrtc")
         self.assertEqual(live_session.select_protocol("gemini-live-duplex-1"), "interactions")
         self.assertEqual(live_session.select_protocol("gemini-live-1"), "interactions")
         self.assertEqual(live_session.select_protocol("gemini-4-live"), "bidi")
-        self.assertFalse(live_session.supports_discrete_text_input("gemini-live-duplex-1", "interactions"))
+        self.assertFalse(
+            live_session.supports_discrete_text_input("gemini-live-duplex-1", "interactions")
+        )
         self.assertTrue(live_session.supports_discrete_text_input("gemini-4-live", "bidi"))
         tools = live_session.build_interactions_tools()
         names = {t["name"] for t in tools}
-        self.assertTrue({"search_context", "get_ticket", "get_milestone", "log_feedback_note"}.issubset(names))
+        self.assertEqual({"lookup_product", "recall_session"}, names)
 
     def test_interactions_event_handler_handles_transcripts_and_function_calls(self) -> None:
         class DummyEvent:
@@ -355,7 +367,9 @@ class LiveSessionHelperTests(unittest.TestCase):
             baseline.write_text("# Demo\nPromise: reliable triage.\n", encoding="utf-8")
             cfg = live_context.ContextConfig(product="Demo", baseline_paths=[baseline])
             idx = live_context.ProductContextIndex(cfg)
-            store = live_store.LiveSessionStore(root / "out", product="Demo", model="gemini-live-duplex-1")
+            store = live_store.LiveSessionStore(
+                root / "out", product="Demo", model="gemini-live-duplex-1"
+            )
             bridge = live_session.LiveInterviewBridge(
                 api_key="dummy-key",
                 model="gemini-live-duplex-1",
@@ -368,10 +382,19 @@ class LiveSessionHelperTests(unittest.TestCase):
 
             async def _run() -> None:
                 await bridge._handle_interactions_event(
-                    conn, DummyEvent(event_type="output.transcript.start", transcript_id="tr_0", source="user")
+                    conn,
+                    DummyEvent(
+                        event_type="output.transcript.start", transcript_id="tr_0", source="user"
+                    ),
                 )
                 await bridge._handle_interactions_event(
-                    conn, DummyEvent(event_type="output.transcript.delta", transcript_id="tr_0", text="Checking step 4.", transcription_type="final")
+                    conn,
+                    DummyEvent(
+                        event_type="output.transcript.delta",
+                        transcript_id="tr_0",
+                        text="Checking step 4.",
+                        transcription_type="final",
+                    ),
                 )
                 await bridge._handle_interactions_event(
                     conn,

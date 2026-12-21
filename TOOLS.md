@@ -12,7 +12,7 @@ All project-specific values come from `.env.local`, which is ignored by git.
 Copy [`.env.example`](.env.example) and fill in your own values:
 
 ```bash
-cp .env.example .env.local
+cp -n .env.example .env.local
 chmod 600 .env.local
 set -a; source .env.local; set +a
 ```
@@ -31,9 +31,57 @@ set -a; source .env.local; set +a
 | `DEEPGRAM_KEY_FILE` | Protected file containing only the Deepgram key |
 | `DEEPGRAM_MODEL` | Deepgram model, normally `nova-3` |
 
-The helpers do not read `.env.local` automatically. Load it in the same shell
+The recorded-video helpers do not read `.env.local` automatically. Load it in the same shell
 that runs the commands, or export the needed variables through your approved
 secret mechanism.
+
+## Live interviewer settings
+
+Use a private environment file or process environment. The launcher reads
+`--env-file`, `PRODUCT_FEEDBACK_ENV_FILE` or the checkout's `.env.local`.
+Set file permissions to `600`. Process variables take precedence for the same
+name. Avoid shell history, screenshots, logs and commits containing credentials.
+
+| Choice | Live media | Optional text processing |
+|---|---|---|
+| OpenAI (default) | `OPENAI_LIVE_MODEL` defaults to `gpt-live-1.2`. Browser WebRTC carries microphone and shared screen. A server-side connection handles transcripts and delegation. | `OPENAI_TEXT_MODEL` defaults to `gpt-6-luna` through the Responses API. |
+| Gemini | `GEMINI_LIVE_MODEL` defaults to `gemini-live-duplex-1`. The Python bridge relays PCM and screen frames. `--model gemini-4-live` selects the classic Bidi path. | `GEMINI_TEXT_MODEL` defaults to `gemini-4-carbon`. |
+| Local | Typed feedback and local screenshots, no microphone or cloud service | Verbatim segments and indexed excerpts, no model calls |
+
+Use `OPENAI_API_KEY` for OpenAI. To isolate this tool from your normal account,
+set `OPENAI_INTERVIEW_API_KEY` instead. Set `OPENAI_INTERVIEW_KEY_SUFFIX` to
+the final four characters to reject an unintended key before use. This check
+is a convenience and cannot verify billing arrangements. The app never copies
+Codex authentication tokens. [GPT‑Live usage](https://developers.openai.com/api/docs/models/gpt-live-1.2)
+and text requests can incur separate charges.
+
+For Gemini use `GEMINI_API_KEY`, `GOOGLE_API_KEY` or `GEMINI_API_KEY_RESOURCE`
+with local gcloud access. Install `scripts/requirements.txt` for that SDK.
+`scripts/requirements-live.txt` suffices for OpenAI. Provider errors never
+cause a switch to another service. A Gemini instruction change can require
+reconnecting. The playback gate takes effect immediately.
+
+Model switches are available through `--provider`, `--model`, `--text-provider`
+and `--text-model`. Use `--mode feedback|discovery|design` and
+`--frequency listen|quiet|conversational|proactive`. Choose `--voice` for the
+configured live provider. Use `--help` for the complete option list.
+
+### Offline browser verification
+
+Use Python 3.11+ for the optional test harness, with Playwright and a local
+Chromium executable. Set `CHROMIUM` if it is outside PATH. These checks use
+synthetic tracks, a local WebRTC peer and simulated provider events. Set
+`LIVE_SCREENSHOTS` to a private directory outside the checkout for captures.
+
+```bash
+.venv/bin/python -m pip install playwright
+.venv/bin/python -B -m unittest discover
+.venv/bin/python -B tests/browser_live.py -v
+LIVE_LONG=1 .venv/bin/python -B tests/browser_live.py -v
+```
+
+The extended walkthrough measures a minute of suppressed output and a
+ten-second pause. A real-provider test requires separate authorisation.
 
 ## Dependencies
 
@@ -53,7 +101,7 @@ python3 -m venv .venv
 .venv/bin/pip install -r scripts/requirements.txt
 ```
 
-The helpers use `GEMINI_MODEL` (default `gemini-3.8-flash`); `--model`
+The helpers use `GEMINI_MODEL` (default `gemini-4-carbon`); `--model`
 overrides that choice. A model appearing in a catalog or passing a text-only
 check is not proof that the complete video path works. Verify model
 availability and quota for your own project.
@@ -159,7 +207,7 @@ Then run a session, with an existing working directory and unused output path:
 ```bash
 run_feedback_video "<GCS_URI>" \
   --gcs-project "$GOOGLE_CLOUD_PROJECT" --prompt-file prompts/00-ingest-video.md \
-  --model "${GEMINI_MODEL:-gemini-3.8-flash}" \
+  --model "${GEMINI_MODEL:-gemini-4-carbon}" \
   --output "<WORK_DIR>/video-01-observations.txt"
 ```
 

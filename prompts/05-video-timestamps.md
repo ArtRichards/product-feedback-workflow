@@ -66,7 +66,7 @@ from the workflow. Save the filled template in the working directory. For GCS:
 
 ```bash
 run_feedback_video "<GCS_URI>" --gcs-project "$GOOGLE_CLOUD_PROJECT" \
-  --prompt-file "<WORK_DIR>/screenshot-prompt.txt" --model "${GEMINI_MODEL:-gemini-3.8-flash}" \
+  --prompt-file "<WORK_DIR>/screenshot-prompt.txt" --model "${GEMINI_MODEL:-gemini-4-carbon}" \
   --output "<WORK_DIR>/timestamp-candidates.txt"
 ```
 

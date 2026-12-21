@@ -5,7 +5,9 @@ file: `<SESSION_DIR>/product-feedback-<DATE>.md`. Include prioritized findings,
 exact page/section/control locations, proposed changes, evidence, and
 verification steps. Video-only sessions do not require a separate transcript.
 
-The preferred video path is:
+For a live walkthrough, [start the interviewer](#live-interviewer-mode). It can capture evidence silently while you use the product.
+
+For an existing recording, follow this path.
 
 Local recording → prepare a compatible video if needed → upload to a private
 GCS bucket → register the GCS object → analyze audio and visuals with Gemini →
@@ -26,11 +28,10 @@ screenshots, or an execution log.
 
 ## Configuration
 
-Copy [`.env.example`](.env.example) to `.env.local` and fill in the values for
-your own Google Cloud project:
+For recorded video, configure your Google Cloud project. For live interviews, see the [provider settings](TOOLS.md#live-interviewer-settings). To initialise a new local file without overwriting existing credentials, run
 
 ```bash
-cp .env.example .env.local
+cp -n .env.example .env.local
 chmod 600 .env.local
 $EDITOR .env.local
 set -a; source .env.local; set +a
@@ -46,7 +47,7 @@ private bucket names, or customer data.
 | `GCS_BUCKET` | Private Cloud Storage bucket for recordings |
 | `GCS_REGION` | Bucket region, for example `europe-west3` |
 | `GCS_PREFIX` | Object prefix, normally `recordings` |
-| `GEMINI_MODEL` | Model default, for example `gemini-3.8-flash` |
+| `GEMINI_MODEL` | Model default, for example `gemini-4-carbon` |
 | `GEMINI_API_KEY` | Gemini API key value, if used directly |
 | `GEMINI_API_KEY_RESOURCE` | Cloud-managed key resource for runtime retrieval |
 | `DEEPGRAM_API_KEY` | Deepgram key value, if used directly |
@@ -144,7 +145,7 @@ The GCS path includes an explicit upload step before calling the helper.
 |-------|--------------|----------------|
 | Prepare video input | Inspect a local recording, remux a copy if appropriate, upload to a new private GCS object; skip upload for existing GCS input | [WORKFLOW.md](WORKFLOW.md), ffprobe/ffmpeg, gcloud |
 | Ingest video | Register the GCS object and extract speech, visible behavior, UI locations, and timestamps | [Prompt 0](prompts/00-ingest-video.md), `scripts/analyze_video.py` |
-| Live interviewer (alternative to video ingest) | Converse over mic + Chromium screen share with product baseline, milestones, and tickets loaded; logs `V001`… notes and full-res PNG stills | [Prompt 8](prompts/08-live-interviewer.md), `scripts/live_session.py` |
+| Live interviewer (alternative to video ingest) | Review compact briefs, share a Chromium tab or window, capture feedback silently and look up details on demand | [Prompt 8](prompts/08-live-interviewer.md), `scripts/live_session.py` |
 | Prepare text, when supplied | Read notes/text directly; extract HTML only if needed; reconcile with video evidence | `scripts/extract_transcript.py` |
 | Check source evidence | Correct uncertain labels, timing, or speech using authorized source review and temporary frame/audio checks as needed | [WORKFLOW.md](WORKFLOW.md), [TOOLS.md](TOOLS.md#temporary-verification-and-optional-screenshot-export) |
 | Analyze feedback | Identify findings, priorities, evidence, and dependencies | [Prompt 1](prompts/01-extract-todos.md) |
@@ -183,7 +184,7 @@ the report, but not credentials or a command-by-command log.
 | `<GCS_URI>` | Exact `gs://bucket/object` video URI, without query/fragment or a `#generation` suffix; record object generation separately |
 | `<GCS_PROJECT>` | Project from `GOOGLE_CLOUD_PROJECT`; override with `--gcs-project` when needed. Use an API key from the same project; never infer it from the bucket name |
 | `<DURATION>` | Recording length in minutes, if known |
-| `<GEMINI_MODEL>` | Model from `GEMINI_MODEL`, default `gemini-3.8-flash`; override with another available video-capable model if needed |
+| `<GEMINI_MODEL>` | Model from `GEMINI_MODEL`, default `gemini-4-carbon`; override with another available video-capable model if needed |
 
 ## Output contract
 
@@ -239,43 +240,105 @@ the report, but not credentials or a command-by-command log.
   optional screenshot and UX-wireframe prompts.
 - `scripts/` — GCS consent helper, HTML extraction, video analysis, frame
   extraction, Deepgram transcription, and the live interviewer server/UI
-  (`live_session.py`, `live_context.py`, `live_store.py`, `live_ui.html`).
+  (`live_session.py`, `live_context.py`, `live_store.py`, `live/`).
 
-## Live interviewer mode
-
-To walk through a product interactively instead of uploading a recording, copy
-[`scripts/live-context.example.json`](scripts/live-context.example.json)
-to a private path outside this repository, point it at your product baseline,
-milestones/specs, and prior feedback sessions, and start the local server:
-
-```bash
-# Dry-run context check (no API call)
-./scripts/start_live.sh /path/to/live-context.json --check-context
-
-# Start local interviewer UI on http://127.0.0.1:8765/ (auto-finds .venv and .env.local)
-./scripts/start_live.sh /path/to/live-context.json
-```
-
-`scripts/start_live.sh` writes session outputs to a timestamped
-`live-YYYY-MM-DD_HHMMSS/` folder beside your manifest unless `--output-dir` is
-given, and opens the browser UI unless `--no-open` is passed.
-
-In Chromium, click **Share Screen** (monitor, window, or tab) and **Start Session**.
-By default this connects to **`gemini-live-duplex-1`** over the Live Interactions
-API for true full-duplex parallel audio/video/speech and overlapping dialogue
-(pass `--model gemini-4-live` if you prefer classic turn-based `BidiGenerateContent`).
-Gemini acts as an active interviewer grounded in your loaded baseline, milestones,
-and prior tickets, calling local lookup tools on demand and logging structured
-`V001`… observations with full-resolution PNG stills into `<output-dir>/`.
-When you click **End & Save**, feed `<output-dir>/live-observations.md`,
-`live-transcript.md`, and `frames/` into Prompts 1–4 to write the final
-`product-feedback-<DATE>.md` report.
 - `tests/` — offline helper tests; run `python3 -B -m unittest discover -v`.
   These do not read real credentials or call Google or Deepgram services.
 - `sessions/` — local session outputs. Ignored by git by default because they
   can contain confidential product information and personal data.
 - `reference/` — optional synthetic worked examples. Do not add real customer
   data, credentials, or meeting recordings.
+
+## Live interviewer mode
+
+Start a quiet, product-aware walkthrough in Chromium. The app serves one tab on
+`http://127.0.0.1:8765/`. Opening the setup screen uses no microphone or model.
+For a first run with typed feedback, local screen capture and no account, use
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r scripts/requirements-live.txt
+./scripts/start_live.sh --provider local --product "Sample product"
+```
+
+### Prepare your product
+
+Copy [the fictional manifest](scripts/live-context.example.json) to a private
+folder and replace its example paths. Paths are relative to the manifest.
+Use focused product documents for `baseline`, `foundations` and `docs`.
+Specifications, earlier reports and code belong under `milestones`, `tickets`
+and `code` respectively. Supply multiple `--context-manifest` flags for a product picker.
+
+```bash
+manifest="$HOME/private/my-product/live-context.json"
+./scripts/start_live.sh "$manifest" --check-context
+./scripts/start_live.sh "$manifest" --prepare --profile onboarding --objective "Review the first invitation"
+./scripts/start_live.sh "$manifest" --profile onboarding --objective "Review the first invitation"
+```
+
+The first command reports counts and estimated size. The second prints private
+drafts and changes without saving. The last opens setup. Use `--no-open` for a
+headless launcher. The [prepare-live-interview skill](skills/prepare-live-interview/SKILL.md)
+uses this same interface.
+
+- **Product brief** covers business value, users, workflows and promises.
+  **Session brief** covers the objective, project and build. The local generator
+  selects short passages from the configured sources and leaves gaps open.
+  Inspect and edit both, check source changes, load earlier versions or uncheck
+  either brief. Token counts are estimates. Oversized edits require review.
+- **Save briefs** persists selected text. **Start** also saves the checked
+  versions and pins them for that interview. Changed sources produce a proposal
+  alongside the saved text. Existing manual changes take precedence on conflict.
+  Check for changes if another editor has modified a file.
+- The editor's optional **Refine** action sends the displayed category of
+  material to the chosen text service. Use `--prepare --refine product` for
+  the equivalent explicit CLI call. `--prepare --save-briefs` saves local
+  proposals. Supply reviewed Markdown via `--product-brief-file` or
+  `--session-brief-file` to resolve conflicts or persist custom text.
+- Research permissions are separate from brief inclusion. Select the local
+  sources to search during a call. Prior feedback and code start unchecked.
+  Matching excerpts can be sent to a selected text model. Unchecking a search
+  source does not remove material already quoted in a brief.
+
+### Run a review
+
+Use [provider settings](TOOLS.md#live-interviewer-settings) to configure credentials.
+Choose OpenAI GPT‑Live‑1.2, Gemini or a local walkthrough. The notes and research
+model is independently selectable. The local option stores transcript segments
+as notes and searches locally. A text model can separate issues, record decisions
+and update earlier observations. Sending stills to this worker is opt-in.
+
+**Feedback capture** and **Quiet** are the defaults. To change the role, try
+“Switch into design review” or “Back to taking feedback”. A one-off “What do you
+think?” invites one reply. In **Listen only**, use **Ask** to explicitly invite
+a response to the next spoken question. Voice command recognition uses English
+phrases. The controls work independently of speech recognition.
+
+Click **Share screen** to select a tab, window or display. Only share surfaces
+you are authorised to send. **Mini panel** keeps controls over the product in
+supported Chromium browsers. **Mute** affects microphone input only. **Privacy
+pause** stops capture and closes the live connection. Resume reconnects with
+the same brief versions, issue and decisions. Choose the surface again.
+A pause cannot retract previously transmitted material.
+
+Inspect **Notes**, **Questions**, **Transcript** and **Context** during the call.
+Correct a note in place. Clear its open question once resolved. Use **Capture still**
+for a short-lived UI state. On a network interruption, reconnect within the same
+tab. Closing the tab ends the call.
+
+### Save and analyse later
+
+**End & save** stops media and finishes pending notes. The local files are
+written in `sessions/live-<timestamp>/` beside the private manifest. Briefs and
+history live in `context/<product-id>/` there. Without a manifest, or when it is
+inside this checkout, the base is `~/.local/share/product-feedback-workflow/`.
+An explicit `--output-dir` must not contain prior session evidence.
+
+Use **Copy analysis prompt** or ask the existing product-feedback workflow to
+[analyse the saved interview](WORKFLOW.md#live-interview-evidence). This is
+a separate text-model task. Review the transcript and any coverage warnings if
+the observer could not process a segment. No report or external ticket is
+created by ending a live call.
 
 ## Publishing checklist
 

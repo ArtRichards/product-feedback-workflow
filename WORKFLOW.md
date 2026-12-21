@@ -14,7 +14,7 @@ your own values, and load it in the shell:
 set -a; source .env.local; set +a
 ```
 
-- Accept video-only, text-only, or video plus text. A recording is a primary
+- Accept [saved live interviews](#live-interview-evidence), video-only, text-only, or video plus text. A recording is a primary
   source; do not require a separate transcript. Ask for missing source material
   instead of inventing results.
 - For this folder, prefer local video → private GCS → registration → Gemini.
@@ -59,6 +59,27 @@ private temporary verification files. Do not export screenshots or add demo
 planning unless requested.
 
 ## Phase 1 — Prepare, ingest, and check the source
+
+### Live interview evidence
+
+For a saved live interview use the session folder directly. Skip video upload,
+registration and transcription unless the operator also supplied a recording
+to review. Keep the existing source material private.
+
+1. Read `session.json` for pinned briefs, model choices and the session clock.
+   Use `live-observations.md` and `live-transcript.md` together. Check decisions,
+   gaps, privacy exclusions, corrections and unresolved questions. The transcript
+   may include imperfect recognition and partially played interviewer answers.
+2. Check relevant `frames/` files for visible UI evidence. Stills are samples.
+   A late frame or missing label cannot establish earlier behaviour. Preserve
+   uncertainty and never infer a visual observation from speech alone.
+3. Use `live-notes.json` and `live-events.jsonl` to resolve revisions and timestamps
+   when necessary. Relate each session-local V identifier to its final finding.
+   A prior FB identifier is only meaningful alongside its original report.
+4. Continue to Phase 2 with a conventional model. Apply Prompts 1, 2 and 4.
+   Include Prompt 3 only when requested. Preserve who suggested a change,
+   separate observed and expected behaviour, and use approved sources for
+   post-session verification. Produce the single Markdown report.
 
 ### A. Prepare a local video for GCS (preferred path)
 
@@ -128,7 +149,7 @@ Use the same path for an uploaded local copy or an existing exact GCS URI:
 ```bash
 run_feedback_video "<GCS_URI>" \
   --gcs-project "$GOOGLE_CLOUD_PROJECT" --prompt-file prompts/00-ingest-video.md \
-  --model "${GEMINI_MODEL:-gemini-3.8-flash}" --output "<WORK_DIR>/video-01-observations.txt"
+  --model "${GEMINI_MODEL:-gemini-4-carbon}" --output "<WORK_DIR>/video-01-observations.txt"
 ```
 
 [Prompt 0](prompts/00-ingest-video.md) is ready to send as a file. This pass
@@ -147,7 +168,7 @@ When direct local upload is chosen, use:
 
 ```bash
 run_feedback_video "<VIDEO_PATH>" \
-  --prompt-file prompts/00-ingest-video.md --model "${GEMINI_MODEL:-gemini-3.8-flash}" \
+  --prompt-file prompts/00-ingest-video.md --model "${GEMINI_MODEL:-gemini-4-carbon}" \
   --output "<WORK_DIR>/video-01-observations.txt"
 ```
 

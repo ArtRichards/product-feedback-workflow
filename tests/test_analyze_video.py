@@ -160,7 +160,7 @@ class AnalyzeVideoCliTests(CliTestCase):
         self.assertEqual(code, 0, stderr)
         self.client.files.upload.assert_called_once_with(file=str(self.video))
         self.client.models.generate_content.assert_called_once_with(
-            model="gemini-3.8-flash",
+            model="gemini-4-carbon",
             contents=[self.uploaded, "Review this recording"],
         )
         self.assertIn("--- Response ---\n" + self.response_text, stdout)

@@ -5,15 +5,17 @@ Role: log
 Project: live-interviewer
 Updated: 2026-12-21
 
-Live audio behaviour still needs verification on the selected providers.
+## 2026-12-21 — Provider verification
 
-## 2026-12-21 — Live verification remains outstanding
+Chromium with synthetic media completed a GPT‑Live‑1.2 walkthrough. The first call saved verbatim fallback notes after the text worker received a request error. After switching the worker to strict structured output, GPT‑6 Luna extracted a distinct issue on the next call. The interviewer stayed silent during the statement and spoke after a question. The second session saved one attached frame and reported no coverage gaps.
 
-- **Item** — Verify streaming, interruption and silent playback against the selected accounts with a synthetic walkthrough. Record which provider, model and browser combinations were exercised.
-- **Source** — The session design uses provider-specific controls. Offline event replay cannot demonstrate microphone timing.
-- **Risk** — Audible interruptions or misleading playback history.
+The live model answered a document question without issuing a delegation. The application now recognises explicit source requests independently. The [verification walkthrough](test-strategy.md) includes offline replay for that case.
+
+- **Item** — Verify the explicit research fallback with an authorised live call and confirm Gemini behaviour with the deployed account and SDK.
+- **Source** — Chromium exercises WebRTC with a local peer and simulated Gemini events. The live trials used OpenAI only.
+- **Risk** — Timing, attribution and speaking behaviour can vary with language, devices and provider versions.
 - **Owner** — Integration maintainer.
-- **Status** — Open for implementation. No live calls were made during documentation.
+- **Status** — Open for provider-specific verification. Use synthetic data and account limits appropriate to the operator.
 
 ## Entry format
 

@@ -12,7 +12,9 @@ import re
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
+
+from live.files import write_json, write_private
 
 SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 
@@ -87,7 +89,7 @@ class LiveSessionStore:
         *,
         product: str,
         model: str,
-        context_stats: Optional[dict[str, Any]] = None,
+        context_stats: dict[str, Any] | None = None,
         allow_existing: bool = False,
     ) -> None:
         self.output_dir = output_dir.expanduser().resolve()
@@ -97,23 +99,31 @@ class LiveSessionStore:
         self.events_path = self.output_dir / "live-events.jsonl"
         self.notes_json_path = self.output_dir / "live-notes.json"
 
-        if not allow_existing and (
-            self.observations_path.exists() or self.events_path.exists()
+        # A caller may use an existing directory, never overwrite a prior interview.
+        if self.frames_dir.is_symlink() or any(
+            p.exists() or p.is_symlink()
+            for p in (
+                self.observations_path,
+                self.events_path,
+                self.notes_json_path,
+                self.transcript_path,
+                self.output_dir / "session.json",
+            )
         ):
             raise FileExistsError(
                 f"Output directory already contains session artifacts: {self.output_dir}. "
-                "Choose a new --output-dir or pass --allow-existing."
+                "Choose a new --output-dir."
             )
 
-        self.output_dir.mkdir(parents=True, exist_ok=True)
-        self.frames_dir.mkdir(parents=True, exist_ok=True)
+        self.output_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.frames_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
         self.product = product
         self.model = model
         self.context_stats = context_stats or {}
         self.started_monotonic = time.monotonic()
         self.started_utc = _utc_now_iso()
-        self.ended_utc: Optional[str] = None
+        self.ended_utc: str | None = None
 
         self.notes: dict[str, FeedbackNote] = {}
         self.note_order: list[str] = []
@@ -121,8 +131,12 @@ class LiveSessionStore:
         self.excluded_segments: list[ExcludedSegment] = []
         self.transcript: list[TranscriptTurn] = []
         self._still_counter = 0
+        self.limitations: list[str] = []
+        self._finished: dict[str, str] | None = None
+        self._last_segment = None
+        self.events_path.touch(mode=0o600, exist_ok=False)
 
-        self._record_event(
+        self.record_event(
             "session_started",
             {
                 "product": self.product,
@@ -136,7 +150,7 @@ class LiveSessionStore:
     def elapsed_hhmmss(self) -> str:
         return format_hhmmss(time.monotonic() - self.started_monotonic)
 
-    def _record_event(self, event_type: str, payload: dict[str, Any]) -> None:
+    def record_event(self, event_type: str, payload: dict[str, Any]) -> None:
         record = {
             "event_type": event_type,
             "session_time": self.elapsed_hhmmss(),
@@ -152,22 +166,27 @@ class LiveSessionStore:
         *,
         label: str = "still",
         ext: str = "png",
-    ) -> Optional[str]:
+        captured_at: str = "",
+    ) -> str | None:
         if not image_bytes:
             return None
         safe_ext = "jpg" if ext.lower() in ("jpg", "jpeg") else "png"
         safe_label = re.sub(r"[^A-Za-z0-9_-]+", "-", label).strip("-") or "still"
         self._still_counter += 1
-        stamp = self.elapsed_hhmmss().replace(":", "-")
+        captured_at = captured_at or self.elapsed_hhmmss()
+        stamp = captured_at.replace(":", "-")
         filename = f"{safe_label}_{stamp}_{self._still_counter:02d}.{safe_ext}"
         if not SAFE_FILENAME_RE.match(filename):
             filename = f"still_{stamp}_{self._still_counter:02d}.{safe_ext}"
         target = self.frames_dir / filename
-        target.write_bytes(image_bytes)
-        self._record_event("still_saved", {"filename": filename, "bytes": len(image_bytes)})
+        write_private(target, image_bytes)
+        self.record_event(
+            "still_saved",
+            {"filename": filename, "bytes": len(image_bytes), "captured_at": captured_at},
+        )
         return filename
 
-    def resolve_frame_path(self, filename: str) -> Optional[Path]:
+    def resolve_frame_path(self, filename: str) -> Path | None:
         if not SAFE_FILENAME_RE.match(filename or ""):
             return None
         candidate = (self.frames_dir / filename).resolve()
@@ -193,13 +212,14 @@ class LiveSessionStore:
         milestone_status: str = "",
         promise_touched: str = "",
         open_questions: str = "",
-        still_filename: Optional[str] = None,
+        still_filename: str | None = None,
+        source_time: str = "",
     ) -> FeedbackNote:
         note_num = len(self.note_order) + 1
         note_id = f"V{note_num:03d}"
         note = FeedbackNote(
             note_id=note_id,
-            session_time=self.elapsed_hhmmss(),
+            session_time=source_time or self.elapsed_hhmmss(),
             utc_time=_utc_now_iso(),
             title=(title or "Untitled observation").strip(),
             ui_location=(ui_location or "").strip(),
@@ -218,7 +238,7 @@ class LiveSessionStore:
         )
         self.notes[note_id] = note
         self.note_order.append(note_id)
-        self._record_event("note_logged", asdict(note))
+        self.record_event("note_logged", asdict(note))
         self.flush_markdown()
         return note
 
@@ -226,9 +246,10 @@ class LiveSessionStore:
         self,
         note_id: str,
         *,
-        still_filename: Optional[str] = None,
+        still_filename: str | None = None,
+        allow_clear: bool = False,
         **updates: Any,
-    ) -> Optional[FeedbackNote]:
+    ) -> FeedbackNote | None:
         norm = (note_id or "").strip().upper()
         note = self.notes.get(norm)
         if note is None:
@@ -255,7 +276,7 @@ class LiveSessionStore:
                 cleaned = str(val).strip()
                 if key == "related_ticket_id":
                     cleaned = cleaned.upper()
-                if cleaned:
+                if cleaned or key == "open_questions" or (allow_clear and key != "title"):
                     setattr(note, key, cleaned)
                     changed[key] = cleaned
 
@@ -264,7 +285,7 @@ class LiveSessionStore:
             changed["still_added"] = still_filename
 
         note.updated_at = self.elapsed_hhmmss()
-        self._record_event("note_updated", {"note_id": norm, "changes": changed})
+        self.record_event("note_updated", {"note_id": norm, "changes": changed})
         self.flush_markdown()
         return note
 
@@ -276,10 +297,11 @@ class LiveSessionStore:
         rationale: str = "",
         related_note_id: str = "",
         related_ticket_id: str = "",
+        source_time: str = "",
     ) -> RecordedDecision:
         dec = RecordedDecision(
             decision_id=f"D{len(self.decisions) + 1:03d}",
-            session_time=self.elapsed_hhmmss(),
+            session_time=source_time or self.elapsed_hhmmss(),
             utc_time=_utc_now_iso(),
             topic=(topic or "Decision").strip(),
             decision=(decision or "").strip(),
@@ -288,7 +310,7 @@ class LiveSessionStore:
             related_ticket_id=(related_ticket_id or "").strip().upper(),
         )
         self.decisions.append(dec)
-        self._record_event("decision_recorded", asdict(dec))
+        self.record_event("decision_recorded", asdict(dec))
         self.flush_markdown()
         return dec
 
@@ -305,34 +327,57 @@ class LiveSessionStore:
             time_range=(time_range or self.elapsed_hhmmss()).strip(),
         )
         self.excluded_segments.append(seg)
-        self._record_event("segment_excluded", asdict(seg))
+        self.record_event("segment_excluded", asdict(seg))
         self.flush_markdown()
         return seg
 
-    def append_transcript(self, speaker: str, text: str) -> Optional[TranscriptTurn]:
+    def mark_gap(self, message: str) -> None:
+        self.limitations.append(f"[{self.elapsed_hhmmss()}] {message}")
+        self.record_event("coverage_gap", {"reason": message})
+        self.flush_markdown()
+
+    def append_transcript(
+        self, speaker: str, text: str, *, segment: str | None = None, source_time: str = ""
+    ) -> TranscriptTurn | None:
         cleaned = (text or "").strip()
         if not cleaned:
             return None
         # Merge incremental chunks from the same speaker into one readable turn
-        if self.transcript and self.transcript[-1].speaker == speaker:
+        if (
+            self.transcript
+            and self.transcript[-1].speaker == speaker
+            and segment == self._last_segment
+        ):
             prev = self.transcript[-1].text
             sep = "" if (cleaned[0] in ".,!?;:'\")" or prev.endswith((" ", "-"))) else " "
             self.transcript[-1].text = f"{prev}{sep}{cleaned}"
             turn = self.transcript[-1]
         else:
             turn = TranscriptTurn(
-                session_time=self.elapsed_hhmmss(),
+                session_time=source_time or self.elapsed_hhmmss(),
                 utc_time=_utc_now_iso(),
                 speaker=speaker,
                 text=cleaned,
             )
             self.transcript.append(turn)
+        self._last_segment = segment
+        self.record_event(
+            "transcript",
+            {
+                "speaker": speaker,
+                "segment": segment,
+                "text": cleaned,
+                "source_time": turn.session_time,
+            },
+        )
         self._write_transcript_markdown()
         return turn
 
     def finish_session(self) -> dict[str, str]:
+        if self._finished is not None:
+            return self._finished
         self.ended_utc = _utc_now_iso()
-        self._record_event(
+        self.record_event(
             "session_finished",
             {
                 "ended_utc": self.ended_utc,
@@ -343,13 +388,14 @@ class LiveSessionStore:
         )
         self.flush_markdown()
         self._write_transcript_markdown()
-        return {
+        self._finished = {
             "observations": str(self.observations_path),
             "transcript": str(self.transcript_path),
             "notes_json": str(self.notes_json_path),
             "events_jsonl": str(self.events_path),
             "frames_dir": str(self.frames_dir),
         }
+        return self._finished
 
     def snapshot_state(self) -> dict[str, Any]:
         return {
@@ -357,6 +403,8 @@ class LiveSessionStore:
             "model": self.model,
             "started_utc": self.started_utc,
             "elapsed": self.elapsed_hhmmss(),
+            "ended_utc": self.ended_utc,
+            "limitations": self.limitations,
             "output_dir": str(self.output_dir),
             "context_stats": self.context_stats,
             "notes": [asdict(self.notes[nid]) for nid in self.note_order],
@@ -365,14 +413,8 @@ class LiveSessionStore:
         }
 
     def flush_markdown(self) -> None:
-        self.notes_json_path.write_text(
-            json.dumps(self.snapshot_state(), indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-        self.observations_path.write_text(
-            self.render_observations_markdown(),
-            encoding="utf-8",
-        )
+        write_json(self.notes_json_path, self.snapshot_state())
+        write_private(self.observations_path, self.render_observations_markdown())
 
     def _write_transcript_markdown(self) -> None:
         lines = [
@@ -380,8 +422,8 @@ class LiveSessionStore:
             "",
             f"- Session started (UTC): `{self.started_utc}`",
             f"- Model: `{self.model}`",
-            "- Note: Generated from Gemini Live real-time audio transcription; "
-            "treat quotes as machine-transcribed rather than verbatim human verification.",
+            "- Note: Machine transcripts and typed input may contain errors. "
+            "Interviewer timing is approximate and playback may be partial.",
             "",
             "---",
             "",
@@ -389,7 +431,7 @@ class LiveSessionStore:
         for turn in self.transcript:
             lines.append(f"**[{turn.session_time}] {turn.speaker}:** {turn.text}")
             lines.append("")
-        self.transcript_path.write_text("\n".join(lines), encoding="utf-8")
+        write_private(self.transcript_path, "\n".join(lines))
 
     def render_observations_markdown(self) -> str:
         lines: list[str] = [
@@ -405,9 +447,9 @@ class LiveSessionStore:
             f"- Product context loaded: {self.context_stats.get('documents_total', 0)} docs, "
             f"{self.context_stats.get('milestones_indexed', 0)} milestones, "
             f"{self.context_stats.get('tickets_indexed', 0)} tickets",
-            "- Sampling & verification limits: Live video frames streamed at ~1 FPS downscaled JPEG; "
-            "full-resolution PNG stills were saved locally in `frames/` on logged observations for "
-            "post-session label verification before writing the final `product-feedback-<DATE>.md` report.",
+            "- Screen sampling can miss transitions. Check attached stills for readable labels. "
+            "Claims without a frame may be from speech alone.",
+            *(f"- {gap}" for gap in self.limitations),
             "- Companion transcript: [`live-transcript.md`](live-transcript.md)",
         ]
         if self.excluded_segments:
@@ -422,7 +464,9 @@ class LiveSessionStore:
             for d in self.decisions:
                 refs = ", ".join(x for x in (d.related_note_id, d.related_ticket_id) if x)
                 ref_str = f" ({refs})" if refs else ""
-                lines.append(f"- **{d.decision_id}** `[{d.session_time}]` **{d.topic}**{ref_str}: {d.decision}")
+                lines.append(
+                    f"- **{d.decision_id}** `[{d.session_time}]` **{d.topic}**{ref_str}: {d.decision}"
+                )
                 if d.rationale:
                     lines.append(f"  - Rationale: {d.rationale}")
         else:
@@ -454,6 +498,8 @@ class LiveSessionStore:
                 lines.append(f"- Requested fix/feature: {n.requested_change or 'Not specified.'}")
                 lines.append(f"- Target placement/scope: {n.target_placement or 'Not specified.'}")
                 lines.append(f"- Open questions: {n.open_questions or 'None.'}")
+                if not n.stills:
+                    lines.append("- No screenshot attached.")
                 if n.stills:
                     links = ", ".join(f"[`{fn}`](frames/{fn})" for fn in n.stills)
                     lines.append(f"- Captured stills: {links}")

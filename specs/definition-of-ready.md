@@ -11,7 +11,7 @@ Related:
 
 ## Decision on 2026-12-21
 
-The design is ready to guide a single implementation when the operator requests it. No implementation or live provider verification has taken place in this documentation pass. The original delivery suggestions remain only in the [verbatim record](live-interviewer-proposal.md).
+The operator chose a single implementation pass using the foundation checklist below. The original delivery suggestions remain only in the [verbatim record](live-interviewer-proposal.md).
 
 ## Foundation checklist
 
@@ -25,6 +25,6 @@ The design is ready to guide a single implementation when the operator requests 
 - [x] [Risks](risks.md) and [follow-ups](followup-log.md) identify technical responsibilities and unverified assumptions.
 - [x] [Documentation plan](documentation-plan.md) records the handoff and where future changes belong.
 
-## What remains to demonstrate
+## Verification
 
-Exercise the implementation with synthetic media and both adapters. Confirm actual playback, background capture through silence, recovery, private-data boundaries and a usable report handoff. Report any live capabilities left unverified separately from offline results. Documentation checks establish only the consistency of these documents.
+The [project overview](status.md) records the current implementation. The [runbook](env-and-tooling.md) lists reproducible checks. The [follow-ups](followup-log.md) distinguish provider tests from simulated media and describe the remaining verification.

@@ -1,0 +1,395 @@
+"""Versioned, editable briefing shared by the browser, CLI and companion skill."""
+
+from __future__ import annotations
+
+import difflib
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from live_context import BRIEF_SCOPES, SCOPE_FIELDS, ContextConfig, ProductContextIndex
+
+from .files import write_json, write_private
+
+PROMPT = Path(__file__).resolve().parents[2] / "prompts/09-prepare-brief.md"
+LEVELS = ("product", "session")
+TARGET = {"product": 900, "session": 300}
+# Protect the voice prompt even when a large file is pasted into a brief.
+MAX_CHARS = {"product": 5200, "session": 2000}
+SECTIONS = (
+    ("Product", r"overview|product|purpose|charter|about"),
+    ("Business value", r"business|value|revenue|pricing|benefit|impact|cost"),
+    ("People and problems", r"persona|customer|buyer|user|audience|problem|friction"),
+    ("Core workflows", r"use case|workflow|user journey|scenario|job to be done"),
+    (
+        "Commitments and boundaries",
+        r"principle|commitment|promise|must|constraint|non.goal|scope|charter|foundation",
+    ),
+    ("Terms", r"glossary|vocabulary|terminology|definition"),
+)
+
+
+def digest(value: Any) -> str:
+    raw = json.dumps(value, sort_keys=True, ensure_ascii=False).encode()
+    return hashlib.sha256(raw).hexdigest()
+
+
+def tokens(text: str) -> int:
+    return (len(text.encode("utf-8")) + 3) // 4
+
+
+def slug(value: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", value):
+        raise ValueError(
+            "Use a profile name with up to 63 lowercase letters, digits, hyphens or underscores."
+        )
+    return value
+
+
+def local_product(index: ProductContextIndex) -> tuple[str, dict[str, list[str]]]:
+    """Draft from attributed source lines offline. Never infer missing facts."""
+    candidates = []
+    for doc in index.documents.values():
+        if doc.archived or doc.scope not in BRIEF_SCOPES:
+            continue
+        heading = doc.title
+        for line_num, line in enumerate(doc.text.splitlines(), 1):
+            line = line.strip()
+            if line.startswith("#"):
+                heading = line.lstrip("# ").strip()
+                continue
+            if len(line) < 10 or re.match(
+                r"^(Lifecycle|Role|Project|Updated|Related|Status|Owner):|^(---|<|```|\|)", line
+            ):
+                continue
+            clean = re.sub(r"^[-*>\s]+", "", line)
+            if not clean or re.match(r"^(pairs-with|implements|references|child-of):", clean):
+                continue
+            body = clean[:260].rstrip() + ("…" if len(clean) > 260 else "")
+            candidates.append((heading, body, f"{doc.display_path}:{line_num}"))
+            if len(candidates) >= 3000:
+                break
+        if len(candidates) >= 3000:
+            break
+
+    used, parts, refs = set(), [f"# {index.config.product}"], {}
+    for section, pattern in SECTIONS:
+
+        def score(item: tuple[str, str, str], pattern=pattern) -> int:
+            heading, body, _ = item
+            return 2 * bool(re.search(pattern, heading, re.I)) + bool(
+                re.search(pattern, body, re.I)
+            )
+
+        lines = []
+        for item in (
+            candidates if section == "Product" else sorted(candidates, key=score, reverse=True)
+        ):
+            _, body, source = item
+            if body in used or (score(item) == 0 and section != "Product"):
+                continue
+            used.add(body)
+            lines.append("- " + body)
+            refs.setdefault(section, []).append(source)
+            if len(lines) == 2:
+                break
+        if lines:
+            parts.append("## " + section + "\n" + "\n".join(lines))
+    if not refs:
+        parts.append("General walkthrough. Product details have not been supplied.")
+    return "\n\n".join(parts), refs
+
+
+def local_session(config: ContextConfig, objective: str, build: str) -> str:
+    lines = [
+        "# Review objective",
+        objective or config.session_notes or "General product walkthrough.",
+    ]
+    if config.project:
+        lines.extend(["## Project", config.project])
+    if build or config.build:
+        lines.extend(["## Build", build or config.build])
+    if objective and config.session_notes and objective != config.session_notes:
+        lines.extend(["## Session notes", config.session_notes])
+    return "\n\n".join(lines)
+
+
+def merge_sections(base: str, saved: str, fresh: str) -> tuple[str, list[str]]:
+    """Apply unedited changes. Preserve deletions, custom text and conflicting edits."""
+    if saved == base:
+        return fresh, []
+    if not base:
+        return saved, ["Manual brief"] if saved != fresh else []
+
+    def sections(text):
+        chunks = re.split(r"(?m)(?=^## )", text)
+        pairs = [
+            (chunk.partition("\n")[0] if n else "Introduction", chunk.rstrip())
+            for n, chunk in enumerate(chunks)
+        ]
+        return dict(pairs) if len(dict(pairs)) == len(pairs) else None
+
+    old, current, new = map(sections, (base, saved, fresh))
+    if old is None or current is None or new is None:
+        return saved, ["Repeated headings"]
+    conflicts, merged = [], []
+    for key in dict.fromkeys([*current, *new]):
+        before, edited, proposed = old.get(key), current.get(key), new.get(key)
+        if before == edited:
+            edited = proposed
+        elif proposed != before and proposed != edited:
+            conflicts.append(key.removeprefix("## "))
+        if edited:
+            merged.append(edited)
+    return "\n\n".join(merged), conflicts
+
+
+@dataclass
+class Brief:
+    path: Path
+    level: str
+    fingerprint: str
+    generated: str
+    sources: dict
+    inputs: dict
+
+    def __post_init__(self):
+        self.meta_path = self.path.with_suffix(".meta.json")
+        self.saved = self.path.read_text(encoding="utf-8").strip() if self.path.is_file() else ""
+        self.metadata = (
+            json.loads(self.meta_path.read_text(encoding="utf-8"))
+            if self.meta_path.is_file()
+            else {}
+        )
+        self.base = self.metadata.get("generated", "")
+        self.state = (
+            "new"
+            if not self.saved
+            else "current"
+            if self.fingerprint == self.metadata.get("fingerprint")
+            else "changed"
+        )
+        if self.state == "current":
+            self.generated = self.base or self.saved
+            self.sources = self.metadata.get("sources", self.sources)
+        self.generator = (
+            self.metadata.get("generator", "local") if self.state == "current" else "local"
+        )
+        self.history = self.path.parent / "history" / self.path.stem
+
+    @property
+    def version(self):
+        return digest([self.saved, self.metadata, self.fingerprint])
+
+    def preview(self):
+        proposed, conflicts = (
+            merge_sections(self.base, self.saved, self.generated)
+            if self.saved
+            else (self.generated, [])
+        )
+        diff = difflib.unified_diff(
+            self.saved.splitlines(),
+            self.generated.splitlines(),
+            fromfile="Saved",
+            tofile="Generated",
+            lineterm="",
+        )
+        revisions = sorted(self.history.glob("*.md"), reverse=True)[:20]
+        return {
+            "state": self.state,
+            "saved": self.saved,
+            "generated": self.generated,
+            "edited": bool(self.saved and self.saved != self.base),
+            "proposal": proposed,
+            "conflicts": conflicts,
+            "diff": "\n".join(diff),
+            "sources": self.sources,
+            "generator": self.generator,
+            "version": self.version,
+            "target": TARGET[self.level],
+            "max_chars": MAX_CHARS[self.level],
+            "history": [rev.stem for rev in revisions],
+            "tokens": tokens(self.saved or proposed),
+        }
+
+    def prior(self, revision: str) -> str:
+        if revision not in self.preview()["history"]:
+            raise ValueError("Unknown brief revision.")
+        path = self.history / f"{revision}.md"
+        if path.is_symlink():
+            raise ValueError("Cannot load linked revisions.")
+        return path.read_text(encoding="utf-8")
+
+    def save(self, body: str) -> None:
+        body = body.strip()
+        if not body or len(body) > MAX_CHARS[self.level]:
+            raise ValueError(
+                f"Enter a {self.level} brief of 1–{MAX_CHARS[self.level]} characters or omit it."
+            )
+        if self.state == "current" and body == self.saved and self.generated == self.base:
+            return
+        now = datetime.now(timezone.utc)
+        if self.saved:
+            stamp = now.strftime("%Y%m%dT%H%M%S%fZ")
+            write_private(self.history / f"{stamp}.md", self.saved + "\n")
+            write_json(self.history / f"{stamp}.json", self.metadata)
+        write_private(self.path, body + "\n")
+        write_json(
+            self.meta_path,
+            {
+                "revision": digest(body),
+                "saved_at": now.isoformat(),
+                "fingerprint": self.fingerprint,
+                "generated": self.generated,
+                "sources": self.sources,
+                "generator": self.generator,
+                "inputs": self.inputs,
+            },
+        )
+
+
+class Profiles:
+    """A snapshot is short lived. Rebuild and compare before save or start."""
+
+    def __init__(
+        self,
+        index: ProductContextIndex,
+        directory: Path,
+        profile: str = "general",
+        objective: str | None = None,
+        build: str | None = None,
+    ):
+        self.index = index
+        self.directory = directory
+        self.name = slug(profile)
+        cfg = index.config
+        self.warnings = index.warnings + [
+            f"Missing {scope} source: {p.name}"
+            for scope, field in SCOPE_FIELDS.items()
+            for p in getattr(cfg, field)
+            if not p.exists()
+        ]
+        self.product_docs = [
+            d for d in index.documents.values() if d.scope in BRIEF_SCOPES and not d.archived
+        ]
+        self.instructions = PROMPT.read_text(encoding="utf-8")
+        self.recipe = digest(["local-v1", self.instructions])
+        self.documents = {d.doc_id: digest(d.text) for d in self.product_docs}
+        product, refs = local_product(index)
+        p = Brief(
+            directory / "product-brief.md",
+            "product",
+            digest([cfg.product, self.recipe, self.documents]),
+            product,
+            refs,
+            {},
+        )
+        self.briefs = {"product": p}
+        profile_path = directory / "session-briefs" / f"{self.name}.md"
+        meta_path = profile_path.with_suffix(".meta.json")
+        stored = (
+            json.loads(meta_path.read_text(encoding="utf-8")).get("inputs", {})
+            if meta_path.exists()
+            else {}
+        )
+        self.inputs = {
+            "objective": stored.get("objective", "") if objective is None else objective.strip(),
+            "build": stored.get("build", "") if build is None else build.strip(),
+        }
+        if len(self.inputs["objective"]) > 1200 or len(self.inputs["build"]) > 120:
+            raise ValueError("Use a shorter objective or build name.")
+        self.briefs["session"] = Brief(
+            profile_path,
+            "session",
+            self.session_fingerprint(p.saved or p.generated),
+            local_session(cfg, **self.inputs),
+            {
+                "Review objective": [
+                    "Operator objective or manifest session notes",
+                    "Selected product brief",
+                ]
+            },
+            self.inputs,
+        )
+
+    def session_fingerprint(self, product_text: str):
+        cfg = self.index.config
+        return digest(
+            [self.recipe, self.inputs, cfg.project, cfg.build, cfg.session_notes, product_text]
+        )
+
+    def preview(self):
+        names = {
+            p.stem for p in (self.directory / "session-briefs").glob("*.md") if not p.is_symlink()
+        }
+        return {
+            "profile": self.name,
+            "profiles": sorted(names | {"general", self.name}),
+            **self.inputs,
+            "default_build": self.index.config.build,
+            "stats": self.index.summary_stats(),
+            "warnings": self.warnings,
+            "briefs": {level: brief.preview() for level, brief in self.briefs.items()},
+        }
+
+    async def refine(self, level: str, model, product_text: str = ""):
+        """Explicit opt-in. The local draft and source evidence remain inspectable."""
+        brief = self.briefs[level]
+        sources = {}
+        if level == "product":
+            remaining = 20000
+            for doc in self.product_docs:
+                if remaining <= 0 or len(sources) >= 12:
+                    break
+                sources[doc.display_path] = doc.text[: min(remaining, 3000)]
+                remaining -= len(sources[doc.display_path])
+        elif product_text:
+            sources["Selected product brief"] = product_text[: MAX_CHARS["product"]]
+        result = await model.json(
+            self.instructions,
+            {
+                "kind": level,
+                "target_tokens": TARGET[level],
+                "sources": sources,
+                "draft": brief.generated,
+                "objective": self.inputs if level == "session" else {},
+            },
+            schema="brief",
+        )
+        body = result.get("markdown")
+        if not isinstance(body, str) or not body.strip() or len(body) > MAX_CHARS[level]:
+            raise ValueError(
+                "Generated brief was empty or too long. Your current brief is unchanged."
+            )
+        brief.generated = body.strip()
+        brief.generator = model.model
+        brief.sources = {"Generation inputs": list(sources)} if sources else brief.sources
+
+    def commit(self, current: Profiles, texts: dict[str, str], include: list[str]) -> dict:
+        if any(self.briefs[k].version != current.briefs[k].version for k in LEVELS):
+            raise ValueError("Briefs or sources changed. Reload the context and review your edits.")
+        selected = {}
+        for level in LEVELS:
+            if level not in include:
+                continue
+            value = texts.get(level, "")
+            if (
+                not isinstance(value, str)
+                or not value.strip()
+                or len(value.strip()) > MAX_CHARS[level]
+            ):
+                raise ValueError(f"Check the {level} brief or omit it.")
+            selected[level] = {"text": value.strip(), "revision": digest(value.strip())}
+        if "session" in selected:
+            product = self.briefs["product"]
+            effective = (
+                selected.get("product", {}).get("text") or product.saved or product.generated
+            )
+            self.briefs["session"].fingerprint = self.session_fingerprint(effective)
+        for level, detail in selected.items():
+            self.briefs[level].save(detail["text"])
+        return selected

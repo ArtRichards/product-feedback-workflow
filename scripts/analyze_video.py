@@ -16,7 +16,7 @@ from google.genai import types
 
 
 REGISTER_FILES_URL = "https://generativelanguage.googleapis.com/v1beta/files:register"
-DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-4-carbon")
 GCS_READ_SCOPES = [
     "https://www.googleapis.com/auth/devstorage.read_only",
     "https://www.googleapis.com/auth/cloud-platform",

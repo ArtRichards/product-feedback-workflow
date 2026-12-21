@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Live interviewer</title>
+    <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header class="masthead">
+      <div class="wrap row">
+        <div class="brand">
+          <svg viewBox="0 0 36 36" aria-hidden="true">
+            <rect width="36" height="36" rx="11" />
+            <path d="M8 16v4m5-9v14m5-18v22m5-16v10m5-7v4" />
+          </svg>
+          Live interviewer
+        </div>
+        <span class="spacer"></span>
+        <span id="host" class="status" role="status">Connecting</span>
+        <button
+          id="help"
+          class="icon"
+          title="Help and keyboard shortcuts"
+          aria-label="Help and keyboard shortcuts"
+          data-icon="help"
+        ></button>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <div id="banner" role="alert" hidden></div>
+      <section id="prep" hidden>
+        <div class="intro">
+          <h1>Prepare your interview</h1>
+          <p>Choose what the interviewer knows and when it should speak.</p>
+        </div>
+        <div class="layout">
+          <div class="stack">
+            <section class="panel">
+              <h2 data-icon="target">Review focus</h2>
+              <div class="pair">
+                <label>Product<select id="product"></select></label>
+                <div>
+                  <label for="profile">Session profile</label>
+                  <div class="row">
+                    <select id="profile"></select
+                    ><button
+                      id="new"
+                      class="icon"
+                      data-icon="plus"
+                      aria-label="New session profile"
+                      title="New session profile"
+                    ></button>
+                  </div>
+                </div>
+              </div>
+              <div class="pair wide">
+                <label
+                  >Objective<input
+                    id="objective"
+                    maxlength="1200"
+                    placeholder="What are you exploring today?"
+                /></label>
+                <label
+                  >Build <span class="optional">Optional</span
+                  ><input id="build" maxlength="120" placeholder="e.g. Staging"
+                /></label>
+              </div>
+            </section>
+            <section class="panel">
+              <div class="row heading">
+                <h2 data-icon="book">Starting context</h2>
+                <span class="spacer"></span><span id="budget" class="muted small"></span>
+              </div>
+              <div id="briefs"></div>
+              <p id="warnings" role="status" hidden></p>
+              <div class="row foot">
+                <button id="refresh" class="link" data-icon="refresh">Check for changes</button>
+                <span class="spacer"></span>
+                <button id="save" class="secondary" data-icon="save">Save briefs</button>
+              </div>
+            </section>
+            <section class="panel">
+              <div class="row heading">
+                <h2 data-icon="search">On-demand research</h2>
+                <span class="spacer"></span><span class="muted small" id="sourceCount"></span>
+              </div>
+              <p class="small muted">
+                Only matching excerpts from checked sources can be used during a lookup.
+              </p>
+              <div id="scopes" class="scopeGrid"></div>
+            </section>
+          </div>
+
+          <aside class="panel setup">
+            <h2 data-icon="settings">Interview settings</h2>
+            <label>Live provider<select id="provider"></select></label>
+            <label>Notes and research<select id="textProvider"></select></label>
+            <label class="check" id="visualRow"
+              ><input type="checkbox" id="visual" /> Include stills with observation requests</label
+            >
+            <div class="rule"></div>
+            <div id="controls">
+              <label
+                >Interview mode<select id="mode">
+                  <option value="feedback">Feedback capture</option>
+                  <option value="discovery">Product discovery</option>
+                  <option value="design">Design review</option>
+                </select></label
+              >
+              <label
+                >Speaking frequency<select id="frequency">
+                  <option value="listen">Listen only</option>
+                  <option value="quiet">Quiet</option>
+                  <option value="conversational">Conversational</option>
+                  <option value="proactive">Proactive</option>
+                </select></label
+              >
+              <p id="behaviour" class="hint"></p>
+            </div>
+            <div class="rule"></div>
+            <div id="routing" class="small muted"></div>
+            <div id="missing" class="callout" hidden></div>
+            <button id="start" class="primary big" disabled>
+              Start interview <span data-icon="arrow"></span>
+            </button>
+            <p class="small muted center" id="consent">Selected briefs are saved at start.</p>
+          </aside>
+        </div>
+      </section>
+
+      <section id="interview" hidden>
+        <div class="row callHead">
+          <div>
+            <div class="eyebrow" id="callProduct"></div>
+            <h1 id="focus">Product walkthrough</h1>
+          </div>
+          <span class="spacer"></span>
+          <span class="status" id="status" aria-live="polite"></span>
+          <time id="elapsed">00:00:00</time>
+          <button id="mini" data-icon="mini" hidden title="Keep controls on top">Mini panel</button>
+          <button id="finish" class="danger" data-icon="stop">End &amp; save</button>
+        </div>
+        <div class="row hint" id="reconfigure" hidden>
+          <span
+            >Playback updated. Gemini needs a new connection to apply the changed instructions.</span
+          >
+          <button id="applySettings" class="secondary">Reconnect now</button>
+        </div>
+        <div class="layout liveLayout">
+          <section class="panel stage">
+            <div id="preview">
+              <video id="screen" autoplay muted playsinline hidden></video>
+              <div id="placeholder">
+                <span class="screenIcon" data-icon="monitor"></span>
+                <strong id="screenTitle">No screen shared</strong>
+                <span id="screenHint">Share a tab, window or display when you’re ready.</span>
+              </div>
+            </div>
+            <div class="bar">
+              <button id="share" data-icon="monitor">Share screen</button>
+              <button id="mic" data-icon="mic">Mute</button>
+              <button id="still" data-icon="camera" disabled>Capture still</button>
+            </div>
+            <div class="meterRow">
+              <meter id="meter" min="0" max="1" value="0" aria-label="Microphone level"></meter
+              ><span id="caption" aria-live="off">Ready when you are.</span>
+            </div>
+            <div class="controlsLive" id="controlsLive"></div>
+            <div class="bar sessionBar">
+              <button id="ask" data-icon="ask">Ask</button>
+              <button id="listen" data-icon="ear">Listen only</button>
+              <button id="pause" data-icon="pause">Privacy pause</button>
+              <button id="retry" hidden class="primary">Reconnect</button>
+            </div>
+          </section>
+
+          <section class="panel journal">
+            <nav id="tabs" aria-label="Interview activity">
+              <button data-view="notes" aria-pressed="true">Notes <span id="noteCount">0</span></button>
+              <button data-view="questions">Questions <span id="qCount">0</span></button>
+              <button data-view="transcript">Transcript</button>
+              <button data-view="context">Context</button>
+            </nav>
+            <div id="activity"></div>
+            <form id="entry">
+              <label id="scopeLabel" hidden>Search in<select id="queryScope"></select></label>
+              <label for="text" id="entryLabel">Quick note</label>
+              <div class="row">
+                <textarea
+                  id="text"
+                  rows="2"
+                  placeholder="Add a note…"
+                  maxlength="3000"
+                  required
+                ></textarea
+                ><button
+                  type="submit"
+                  class="primary icon"
+                  data-icon="arrow"
+                  aria-label="Add note"
+                ></button>
+              </div>
+            </form>
+          </section>
+        </div>
+        <p class="small muted" id="liveRouting"></p>
+      </section>
+
+      <section id="complete" class="panel complete" hidden>
+        <span class="success" data-icon="check"></span>
+        <h1>Interview saved</h1>
+        <p id="summary"></p>
+        <p id="limitations" class="callout" hidden></p>
+        <div class="path">
+          <code id="directory"></code
+          ><button class="icon" id="copyPath" data-icon="copy" aria-label="Copy folder path"></button>
+        </div>
+        <p class="muted">
+          Your transcript, observations, decisions and frames are saved locally. Run the product
+          feedback workflow whenever you’re ready to analyse them.
+        </p>
+        <div class="bar">
+          <button id="handoff" data-icon="copy">Copy analysis prompt</button
+          ><button id="another" class="primary">Prepare another interview</button>
+        </div>
+      </section>
+    </main>
+
+    <dialog id="dialog" aria-labelledby="modalTitle">
+      <div class="row">
+        <h2 id="modalTitle"></h2>
+        <span class="spacer"></span
+        ><button class="icon" id="close" aria-label="Close dialog" data-icon="x"></button>
+      </div>
+      <div id="body"></div>
+      <p id="modalError" role="alert" hidden></p>
+      <div class="row foot" id="actions"></div>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

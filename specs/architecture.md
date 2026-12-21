@@ -69,4 +69,6 @@ Use the [Duplex guide](https://aistudio.google.com/docs/live-api/duplex) and [Li
 
 ### Existing source boundaries
 
-On `feat/live-interviewer`, preserve the entry points in `scripts/start_live.sh` and `scripts/live_session.py`. Separate credential and dependency loading by provider. Move prompt assembly from server startup to the selected session. Reuse scoped indexing from `scripts/live_context.py`, evidence writing from `scripts/live_store.py` and capture controls from `scripts/live_ui.html`. Split the responsibilities in `prompts/08-live-interviewer.md` between voice, observation and research. File names in the [original sketch](live-interviewer-proposal.md) are illustrative.
+The entry points remain `scripts/start_live.sh` and `scripts/live_session.py`. The `scripts/live/` package owns profiles, local serving, session control, evidence coordination, workers and the two independent provider adapters. Its `ui/` directory contains the browser client and audio worklet. `scripts/live_context.py` indexes scoped sources and `scripts/live_store.py` writes the evidence. Prompts 8–11 cover voice, preparation, observation and research.
+
+Explicit spoken document requests also initiate a local lookup if no provider delegation arrives. Merge overlapping OpenAI requests for the same topic and let the operator see the evidence in Context even when no further speech is appropriate. File names in the [original sketch](live-interviewer-proposal.md) are illustrative.

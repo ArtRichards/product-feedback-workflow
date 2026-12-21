@@ -5,7 +5,7 @@ import time
 
 from google import genai
 
-DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-4-carbon")
 
 
 def normalize_file_name(raw: str) -> str:

@@ -5,7 +5,7 @@ _Generated 2026-12-21. 16 docs active, 0 archived._
 
 ### Active — Status
 
-- [status.md](status.md) — _status_ — The project is at the design stage. The operator wants one implementation pass after a separate request. The starting…. Updated 2026-12-21.
+- [status.md](status.md) — _status_ — The interviewer is implemented on `feat/openai-live-interviewer`. The browser, CLI and companion skill share private…. Updated 2026-12-21.
 
 ### Active — Charter
 
@@ -24,7 +24,7 @@ _Generated 2026-12-21. 16 docs active, 0 archived._
 
 - [decision-log.md](decision-log.md) — _log_ — The operator chose a quiet interviewer and separate analysis. The technical design below records how the application…. Updated 2026-12-21.
 - [feedback-log.md](feedback-log.md) — _log_ — The operator identified two priorities during design review.. Updated 2026-12-21.
-- [followup-log.md](followup-log.md) — _log_ — Live audio behaviour still needs verification on the selected providers.. Updated 2026-12-21.
+- [followup-log.md](followup-log.md) — _log_ — Chromium with synthetic media completed a GPT‑Live‑1.2 walkthrough. The first call saved verbatim fallback notes after…. Updated 2026-12-21.
 - [foundation-log.md](foundation-log.md) — _log_ — Established a dedicated documentation root in `specs/`. Compared two independent copies of the previous response and…. Updated 2026-12-21.
 - [risks.md](risks.md) — _log_ — **Trigger.** The model treats a pause, tool result or reconnect as a turn. A late answer may arrive after the user has…. Updated 2026-12-21.
 
@@ -34,11 +34,11 @@ _Generated 2026-12-21. 16 docs active, 0 archived._
 
 ### Active — Runbook
 
-- [env-and-tooling.md](env-and-tooling.md) — _runbook_ — The browser prototype lives on `feat/live-interviewer` at `508b86f`. The reporting branch `main` at `c88f484` carries a…. Updated 2026-12-21.
+- [env-and-tooling.md](env-and-tooling.md) — _runbook_ — The current `feat/openai-live-interviewer` branch combines the Gemini prototype and the reporting defaults from `main`.…. Updated 2026-12-21.
 
 ### Active — Reference
 
-- [definition-of-ready.md](definition-of-ready.md) — _reference_ — The design is ready to guide a single implementation when the operator requests it. No implementation or live provider…. Updated 2026-12-21.
+- [definition-of-ready.md](definition-of-ready.md) — _reference_ — The operator chose a single implementation pass using the foundation checklist below. The original delivery suggestions…. Updated 2026-12-21.
 - [stakeholders.md](stakeholders.md) — _reference_ — The operator controls the walkthrough, shared surface, selected briefs, provider and pause state. A product maintainer…. Updated 2026-12-21.
 
 ### Active — Sketch

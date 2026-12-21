@@ -1,0 +1,4 @@
+interface:
+  display_name: "Prepare Live Interview"
+  short_description: "Prepare product and session briefs for a walkthrough"
+  default_prompt: "Use $prepare-live-interview to check my product context and prepare a quiet walkthrough."
