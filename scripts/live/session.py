@@ -18,7 +18,7 @@ from .config import select_protocol
 from .files import write_json
 from .gemini import GeminiLive
 from .openai_live import OpenAILive
-from .policy import Policy, command, invited, normalise, research_scope
+from .policy import FREQUENCIES, MODES, Policy, cancelled, invited, research_scope, split_command
 from .recording import Recorder, Segment
 from .workers import ProviderError, TextModel, research
 
@@ -73,6 +73,11 @@ class LiveInterviewBridge:
         self.segment_id = ""
         self.segment_at = 0
         self.last_fragment = 0
+        self.last_flush = 0.0
+        self.last_grant = 0.0
+        self.resume_frequency = "quiet"
+        self.muted_text = ""
+        self.held_text = ""
         self.last_user = ""
         self.last_played = ""
         self.playing = False
@@ -223,13 +228,42 @@ class LiveInterviewBridge:
         self.output_text = ""
         await self.send_json({"type": "interrupt", "id": self.permit_id})
 
-    async def grant(self, reason):
+    async def grant(self, reason, held=False):
+        """Open the speaker for one contribution.
+
+        `held` also releases a reply the model has already begun, so a permit that
+        arrives after the first words does not clip them.
+        """
         self.policy.grant(reason)
         self.permit_id += 1
+        self.last_grant = time.monotonic()
+        # Words already generated count only if the browser then plays that audio.
+        self.held_text = self.output_text if held else ""
         self.output_text = ""
-        await self.send_json({"type": "permission", "reason": reason, "id": self.permit_id})
+        await self.send_json(
+            {"type": "permission", "reason": reason, "id": self.permit_id, "held": held}
+        )
 
-    async def playback(self, playing: bool, interrupted=False):
+    async def release(self, started):
+        """The observer confirmed an invitation that phrase matching missed."""
+        if (
+            self.paused
+            or self.ending
+            or self.playing
+            or self.policy.open
+            or self.last_grant >= started
+            or self.status != "connected"
+        ):
+            return
+        await self.grant("question", held=True)
+
+    async def replay(self):
+        if self.paused or self.ending or self.playing or self.status != "connected":
+            return
+        await self.grant("replay", held=True)
+        self.held_text = self.muted_text
+
+    async def playback(self, playing: bool, interrupted=False, held=False):
         if playing == self.playing:
             return
         if playing:
@@ -237,8 +271,11 @@ class LiveInterviewBridge:
                 return
             self.playback_id = uuid.uuid4().hex[:12]
             self.playback_at = time.monotonic()
-            if self.playback_at - self.output_at > 0.8:
+            if held:
+                self.output_text = self.held_text + self.output_text
+            elif self.playback_at - self.output_at > 0.8:
                 self.output_text = ""
+            self.held_text = self.muted_text = ""
         else:
             if self.output_text.strip():
                 text = self.output_text.strip()
@@ -266,9 +303,13 @@ class LiveInterviewBridge:
 
     async def settings(self, mode=None, frequency=None):
         previous = self.policy
+        if frequency == "resume":
+            frequency = self.resume_frequency if previous.frequency == "listen" else None
         policy = Policy(mode or previous.mode, frequency or previous.frequency)
         if previous.settings() == policy.settings():
             return
+        if policy.frequency == "listen":
+            self.resume_frequency = previous.frequency
         await self.interrupt()
         self.policy = policy
         self.save_settings()
@@ -284,11 +325,17 @@ class LiveInterviewBridge:
             return
         now = time.monotonic()
         if speaker == "Interviewer":
-            if self.playing or self.policy.open:
-                if not self.playing and now - self.output_at > 0.8:
-                    self.output_text = ""
-                self.output_text += text
-                self.output_at = now
+            # Keep the words of the current reply even while it is muted. They reach
+            # the transcript only if the operator actually hears them.
+            if not self.playing and now - self.output_at > 1.5:
+                self.output_text = ""
+            self.output_text += text
+            self.output_at = now
+            if not self.playing and not self.policy.open:
+                if self.output_text == text:
+                    self.store.record_event("suppressed", {"connection": self.connection})
+                self.muted_text = self.output_text.strip()
+                await self.send_json({"type": "muted", "text": self.muted_text[-400:]})
             return
         if self.pending and (
             (segment and self.segment_id != segment)
@@ -297,7 +344,11 @@ class LiveInterviewBridge:
         ):
             await self.flush_speech()
         if not self.pending:
-            if self.playing or self.policy.invitation not in ("", "ask"):
+            # Speaking over a reply ends it. Carrying on straight after a question
+            # ("...I'm leaning towards the dropdown") keeps the invitation.
+            if self.playing or (
+                self.policy.invitation not in ("", "ask") and now - self.last_flush > 6
+            ):
                 await self.interrupt()
             self.revision += 1
             self.segment_id = segment or uuid.uuid4().hex
@@ -309,7 +360,7 @@ class LiveInterviewBridge:
         self.debounce = asyncio.get_running_loop().call_later(1.25, self.settle, now)
         # Arm playback before the first syllable. Audio still waits for the user to yield.
         if not self.policy.open and invited(self.pending, self.policy.frequency == "listen"):
-            await self.grant("question")
+            await self.grant("question", held=True)
         # A live model can answer from memory without delegating. Honour an
         # explicit source check even in that case, without extra unsolicited audio.
         if isinstance(self.provider, OpenAILive) and research_scope(self.pending):
@@ -329,6 +380,7 @@ class LiveInterviewBridge:
         if not text:
             return
         self.last_user = text
+        self.last_flush = time.monotonic()
         turn = self.store.append_transcript(
             "User",
             text,
@@ -340,16 +392,27 @@ class LiveInterviewBridge:
         )
         if recorded:
             return
-        choice = command(text)
+        choice, text = split_command(text)
         if choice:
             await self.settings(**choice)
-        elif normalise(text) in {"cancel", "stop", "never mind", "nevermind", "forget that"}:
+        if not text:
+            return
+        if cancelled(text):
             await self.interrupt()
         else:
-            self.recorder.submit(Segment(text, turn.session_time, self.revision, self.epoch))
+            self.recorder.submit(
+                Segment(text, turn.session_time, self.revision, self.epoch, self.segment_at)
+            )
             scope = research_scope(text)
             if scope and not isinstance(self.provider, OpenAILive) and not self.ending:
                 self.spawn(self.lookup(text, scope))
+
+    async def apply_command(self, mode, frequency, revision):
+        """A setting change the observer heard inside ordinary speech."""
+        mode = mode if mode in MODES else None
+        frequency = frequency if frequency in FREQUENCIES or frequency == "resume" else None
+        if (mode or frequency) and revision == self.revision and not self.paused and not self.ending:
+            await self.settings(mode, frequency)
 
     async def send_correction(self):
         if not isinstance(self.provider, OpenAILive) or self.paused or self.ending:
@@ -375,8 +438,13 @@ class LiveInterviewBridge:
             or self.policy.open
             or self.playing
             or self.policy.frequency != "quiet"
-            or not isinstance(self.provider, OpenAILive)
         ):
+            return
+        if not isinstance(self.provider, OpenAILive):
+            # Gemini cannot be handed a line to say mid-session. Keep it visible instead.
+            await self.send_json(
+                {"type": "hint", "message": "Open question saved · " + question[:160]}
+            )
             return
         await self.grant("clarification")
         await self.provider.append(
@@ -504,6 +572,7 @@ class LiveInterviewBridge:
         if self.paused:
             return
         await self.flush_speech()
+        self.recorder.keep_draft()
         self.paused = True
         self.pause_start = self.store.elapsed_hhmmss()
         self.status = "paused"
@@ -571,7 +640,11 @@ class LiveInterviewBridge:
                 self.jpeg_at = time.monotonic()
                 await self.provider.media(image, video=True)
         elif kind == "playback" and data.get("id") == self.permit_id:
-            await self.playback(data["active"], data.get("interrupted", False))
+            await self.playback(
+                data["active"], data.get("interrupted", False), data.get("held") is True
+            )
+        elif kind == "replay":
+            await self.replay()
         elif kind == "ask":
             if self.policy.invitation == "ask":
                 await self.interrupt()
@@ -610,6 +683,7 @@ class LiveInterviewBridge:
         elif kind == "rehearse" and self.protocol == "local":
             await self.fragment("User", data["text"].strip()[:3000])
             await self.flush_speech()
+            self.recorder.flush()
 
     async def finish(self):
         if self.ending:

@@ -1,5 +1,10 @@
 // Input 0 is the microphone. Input 1 is provider speech (WebRTC or decoded PCM).
 // Keep the gate on the audio thread so it also operates in a background tab.
+//
+// The gate never throws a reply away. Speech that arrives while the speaker is closed
+// is held, so a permit that arrives after the first words plays them from the start,
+// and the operator can ask to hear a muted or interrupted reply.
+const QUIET = 0.004;
 class InterviewAudio extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -7,15 +12,26 @@ class InterviewAudio extends AudioWorkletProcessor {
     this.filled = 0;
     this.position = 0;
     this.ratio = sampleRate / 16000;
-    this.delay = new Float32Array(Math.ceil(sampleRate * 0.14));
-    this.cursor = 0;
-    this.lastSpeech = -10;
-    this.lastSound = -10;
-    this.lastMeter = -10;
+    this.reply = new Float32Array(Math.ceil(sampleRate * 60));
+    this.length = 0; // samples of the current reply
+    this.voiced = 0; // length at the last audible sample
+    this.cursor = 0; // samples already played
+    this.active = false; // the provider is speaking
+    this.cut = false; // the operator spoke over or after this reply
+    this.told = false; // the page knows this reply is muted
+    this.startedAt = -100;
+    this.endedAt = -100;
+    this.lastInput = -100;
+    this.lastSpeech = -100;
+    this.lastSound = -100;
+    this.lastMeter = -100;
     this.expiry = 0;
     this.id = 0;
     this.frames = 0;
+    // About 90 ms of sustained voice. A click or a key press is shorter.
+    this.sustain = Math.ceil((0.09 * sampleRate) / 128);
     this.playing = false;
+    this.fromHeld = false;
     this.port.onmessage = ({ data }) => {
       if (data.kind === "configure") {
         this.frequency = data.frequency;
@@ -24,12 +40,27 @@ class InterviewAudio extends AudioWorkletProcessor {
       if (data.kind === "permission") {
         this.id = data.id;
         this.expiry = currentTime + 20;
+        // Release a held reply only if it plausibly answers what was just said.
+        const fresh =
+          data.held &&
+          !this.cut &&
+          currentTime - this.startedAt < 8 &&
+          (this.active || currentTime - this.endedAt < 5);
+        if (!fresh) this.cursor = this.length;
+        this.fromHeld = this.cursor < this.length;
+      }
+      if (data.kind === "replay") {
+        this.id = data.id;
+        this.expiry = currentTime + 20;
+        this.cursor = 0;
+        this.cut = false;
+        this.fromHeld = true;
       }
       if (data.kind === "interrupt") {
         this.stop(true);
         this.id = data.id;
-        this.delay.fill(0);
         this.expiry = 0;
+        this.cursor = this.length;
       }
     };
   }
@@ -48,14 +79,14 @@ class InterviewAudio extends AudioWorkletProcessor {
       for (let i = 0; i < mic.length; i++) power += mic[i] * mic[i];
     }
     const rms = Math.sqrt(power / out.length);
-    // Bound the speech detector's release time even after a long, loud sentence.
-    this.frames = rms > 0.028 ? Math.min(12, this.frames + 1) : Math.max(0, this.frames - 2);
-    if (this.frames >= 12) {
+    // Need a louder voice to interrupt while the reply is audible, in case the
+    // speakers leak into the microphone.
+    const loud = rms > (this.playing ? 0.06 : 0.028);
+    this.frames = loud ? Math.min(this.sustain, this.frames + 1) : Math.max(0, this.frames - 1);
+    if (this.frames >= this.sustain) {
       this.lastSpeech = currentTime;
-      if (this.playing) {
-        this.stop(true);
-        this.delay.fill(0);
-      }
+      this.cut = true;
+      this.stop(true);
     }
     if (this.gemini) {
       // Duplex expects continuous 16 kHz PCM including silence while muted.
@@ -75,27 +106,64 @@ class InterviewAudio extends AudioWorkletProcessor {
       this.port.postMessage({ kind: "level", rms });
       this.lastMeter = currentTime;
     }
+
+    let heard = 0;
+    if (speech) for (let i = 0; i < speech.length; i++) heard = Math.max(heard, Math.abs(speech[i]));
+    if (heard > QUIET) {
+      if (!this.active) {
+        // A new reply. The previous one stays available until now.
+        this.active = true;
+        this.length = this.voiced = this.cursor = 0;
+        this.cut = false;
+        this.told = false;
+        this.startedAt = currentTime;
+      }
+      this.lastInput = currentTime;
+    } else if (this.active && currentTime - this.lastInput > 0.8) {
+      this.active = false;
+      this.endedAt = currentTime;
+      // Drop the trailing silence so a held reply ends promptly.
+      this.length = Math.min(this.length, this.voiced + Math.ceil(sampleRate * 0.1));
+      this.cursor = Math.min(this.cursor, this.length);
+    }
     const open =
       this.frequency === "conversational" ||
       this.frequency === "proactive" ||
       this.playing ||
       currentTime < this.expiry;
-    const allowed = open && currentTime - this.lastSpeech > 0.11;
-    let peak = 0;
-    for (let i = 0; i < out.length; i++) {
-      const delayed = this.delay[this.cursor];
-      this.delay[this.cursor] = speech ? speech[i] : 0;
-      this.cursor = (this.cursor + 1) % this.delay.length;
-      if (allowed) {
-        out[i] = delayed;
-        peak = Math.max(peak, Math.abs(delayed));
-      }
+    let full = this.length + out.length > this.reply.length;
+    if (this.active && full && (!open || this.cursor >= this.length)) {
+      // A very long reply. Keep its most recent part available instead of its opening.
+      this.length = this.voiced = this.cursor = 0;
+      this.startedAt = currentTime;
+      full = false;
     }
-    if (peak > 0.004) {
+    if (this.active && !full) {
+      if (speech) this.reply.set(speech, this.length);
+      else this.reply.fill(0, this.length, this.length + out.length);
+      this.length += out.length;
+      if (heard > QUIET) this.voiced = this.length;
+    }
+
+    const allowed = open && !this.cut && currentTime - this.lastSpeech > 0.11;
+    let peak = 0;
+    if (allowed) {
+      for (let i = 0; i < out.length; i++) {
+        if (this.cursor < this.length) out[i] = this.reply[this.cursor++];
+        else if (this.active && full && speech) out[i] = speech[i];
+        peak = Math.max(peak, Math.abs(out[i]));
+      }
+    } else if ((!open || this.cut) && !this.told && this.voiced - this.cursor > sampleRate * 0.4) {
+      this.told = true;
+      this.port.postMessage({ kind: "muted" });
+    }
+    if (peak > QUIET) {
       this.lastSound = currentTime;
       if (!this.playing) {
         this.playing = true;
-        this.port.postMessage({ kind: "playback", active: true, id: this.id });
+        // Tell the page whether these are words generated before the permit.
+        this.port.postMessage({ kind: "playback", active: true, id: this.id, held: this.fromHeld });
+        this.fromHeld = false;
       }
     }
     if (this.playing && currentTime - this.lastSound > 0.8) this.stop(false);

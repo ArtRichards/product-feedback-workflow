@@ -20,7 +20,8 @@ function gathered(pc) {
 }
 
 export class Media {
-  constructor(send, notify, sync) {
+  constructor(send, notify, sync, held) {
+    this.held = held;
     this.send = send;
     this.notify = notify;
     this.sync = sync;
@@ -65,14 +66,19 @@ export class Media {
       if (!this.active || this.generation !== generation) return;
       if (data.kind === "pcm") this.send(data.pcm);
       if (data.kind === "level") document.querySelector("#meter").value = Math.min(1, data.rms * 6);
+      if (data.kind === "muted") this.held("muted");
       if (data.kind === "playback") {
         this.send({
           type: "playback",
           active: data.active,
           interrupted: data.interrupted,
+          held: data.held,
           id: data.id,
         });
-        if (data.interrupted) this.flush();
+        if (data.interrupted) {
+          this.flush();
+          this.held("interrupted");
+        }
         this.sync(data.active);
       }
     };
@@ -135,9 +141,9 @@ export class Media {
     this.send({ type: "disconnected" });
     this.sync(false);
   }
-  permit(id) {
+  permit(id, held, replay) {
     this.gateID = id;
-    this.gate?.port.postMessage({ kind: "permission", id });
+    this.gate?.port.postMessage({ kind: replay ? "replay" : "permission", id, held });
   }
   interrupt(id) {
     this.gateID = id;

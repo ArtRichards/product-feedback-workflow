@@ -119,7 +119,7 @@ $("help").onclick = () =>
     ),
     el(
       "p",
-      "Ask permits one reply to your next spoken question. To change the role, say “switch to design review” or use Interview mode.",
+      "Ask in your own words and the interviewer answers once. If a reply is muted or cut short it stays on screen with a Play button, so nothing is lost. To change the role or how much it speaks, just say so, for example “let’s do a design review” or “just listen for a bit”.",
     ),
     el(
       "p",
@@ -131,7 +131,7 @@ $("help").onclick = () =>
     ),
     el(
       "p",
-      "Shortcuts during a call — Alt + A to ask, Alt + L to listen, Alt + P for privacy pause. Press Enter to add a note or Shift + Enter for a new line.",
+      "Shortcuts during a call — Alt + A to ask, Alt + L to listen, Alt + R to play a muted reply, Alt + P for privacy pause. Press Enter to add a note or Shift + Enter for a new line.",
     ),
   );
 

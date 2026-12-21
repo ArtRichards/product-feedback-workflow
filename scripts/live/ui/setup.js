@@ -185,11 +185,27 @@ function renderBriefs() {
       line.append(el("span", "Shorten before using", "tag changed"));
     if (info.edited && !draft.edited) line.append(el("span", "Manual edits"));
     box.append(head, el("p", excerpt), line);
+    if (level === "product" && info.generator === "local" && !draft.edited && !info.edited) {
+      // The offline draft quotes the sources. Say so, and keep a written summary one step away.
+      const provider = $("textProvider").value;
+      const remote = provider !== "local" && config.available[provider];
+      const note = el(
+        "p",
+        "Quoted from your sources, not summarised. " +
+          (remote ? "" : "Edit it to say what matters for this review."),
+        "small muted notice",
+      );
+      if (remote)
+        note.append(
+          btn("Write a summary with " + config.text[provider], () => editBrief(level, false, draft.text, true), "link"),
+        );
+      box.append(note);
+    }
     $("briefs").append(box);
   }
   routing();
 }
-function editBrief(level, comparing = false, initialText = drafts[level].text) {
+function editBrief(level, comparing = false, initialText = drafts[level].text, write = false) {
   const data = preview.briefs[level],
     draft = drafts[level];
   const editor = el("textarea");
@@ -275,8 +291,9 @@ function editBrief(level, comparing = false, initialText = drafts[level].text) {
   const provider = $("textProvider").value;
   if (provider !== "local" && config.available[provider]) {
     const refine = el("details");
+    refine.open = write;
     refine.append(
-      el("summary", "Refine with " + config.text[provider]),
+      el("summary", "Write with " + config.text[provider]),
       el(
         "p",
         level === "product"
@@ -298,7 +315,9 @@ function editBrief(level, comparing = false, initialText = drafts[level].text) {
         if (!editor.isConnected || !$("dialog").open || preview.briefs[level] !== data) return;
         preview.briefs[level] = result;
         close();
-        editBrief(level, true, editor.value);
+        // Nothing of the operator's to protect in an untouched draft. Show the new text.
+        const untouched = !data.edited && !draft.edited && editor.value.trim() === draft.text;
+        editBrief(level, true, untouched ? result.generated : editor.value);
       } finally {
         action.disabled = false;
         action.textContent = "Generate proposal";
@@ -306,6 +325,7 @@ function editBrief(level, comparing = false, initialText = drafts[level].text) {
     });
     refine.append(action);
     $("body").append(refine);
+    if (write) action.focus();
   }
   $("actions").append(
     el("span", "", "spacer"),
@@ -473,9 +493,11 @@ $("save").onclick = () =>
   });
 $("provider").onchange = () => {
   $("textProvider").value = $("provider").value;
-  routing();
+  if (preview) renderBriefs();
+  else routing();
 };
-$("textProvider").onchange = $("visual").onchange = routing;
+$("visual").onchange = routing;
+$("textProvider").onchange = () => (preview ? renderBriefs() : routing());
 async function readyToStart() {
   if (!inputsChanged()) return true;
   await refresh();

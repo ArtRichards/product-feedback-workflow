@@ -8,11 +8,13 @@ import binascii
 import re
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass
 
 from live_store import format_hhmmss
 
 from .files import write_json
+from .policy import aside_to_interviewer
 from .workers import ProviderError, observe, verbatim
 
 
@@ -28,6 +30,7 @@ class Segment:
     source_time: str
     revision: int
     epoch: int
+    started: float = 0.0
 
 
 class Recorder:
@@ -44,6 +47,13 @@ class Recorder:
         self.jobs: set[asyncio.Task] = set()
         self.writer = asyncio.Lock()
         self.edited: dict[str, int] = {}
+        # A thought often spans several pauses. Collect its fragments before extracting
+        # notes: briefly after a finished sentence, longer after a trailing one.
+        self.delays = (2.0, 10.0)
+        self.draft: list[Segment] = []
+        self.draft_frame: asyncio.Task | None = None
+        self.timer: asyncio.TimerHandle | None = None
+        self.earlier: deque[str] = deque(maxlen=3)
         self.memory_file = self.store.output_dir / "working-memory.json"
         self.checkpoint()
 
@@ -163,16 +173,58 @@ class Recorder:
             await self.session.notice("No still captured. Check that sharing is active.")
 
     def submit(self, segment: Segment):
+        if not self.draft:
+            # Capture while the operator is still looking at what they describe.
+            self.draft_frame = asyncio.create_task(self.frame())
+        self.draft.append(segment)
+        if self.timer:
+            self.timer.cancel()
+        text = segment.text.rstrip()
+        finished = text.endswith((".", "!", "?")) and not text.endswith("...")
+        if sum(len(part.text) for part in self.draft) > 1500:
+            self.flush()
+            return
+        self.timer = asyncio.get_running_loop().call_later(
+            self.delays[0 if finished else 1], self.flush
+        )
+
+    def take_draft(self):
+        if self.timer:
+            self.timer.cancel()
+        self.timer = None
+        parts, frame = self.draft, self.draft_frame
+        self.draft, self.draft_frame = [], None
+        if not parts:
+            return None, None
+        thought = Segment(
+            " ".join(part.text for part in parts),
+            parts[0].source_time,
+            parts[-1].revision,
+            parts[-1].epoch,
+            parts[0].started,
+        )
+        return thought, frame
+
+    def flush(self):
+        segment, frame = self.take_draft()
+        if not segment:
+            return
         if len(self.jobs) >= 12:
+            frame.cancel()
             self.store.mark_gap("Observer queue full. Kept the original words.")
             self.apply(verbatim(segment.text), segment, None)
             self.session.spawn(self.session.refresh())
             return
-        self.spawn(self.process(segment))
+        self.spawn(self.process(segment, frame))
 
-    async def process(self, segment: Segment):
-        # Capture at the end of the thought, before waiting for earlier model calls.
-        frame = asyncio.create_task(self.frame())
+    def keep_draft(self):
+        """Privacy pause. Keep words already spoken without another model call."""
+        segment, frame = self.take_draft()
+        if segment:
+            frame.cancel()
+            self.apply(verbatim(segment.text), segment, None)
+
+    async def process(self, segment: Segment, frame: asyncio.Task):
         try:
             async with self.writer:
                 image = await frame
@@ -186,6 +238,11 @@ class Recorder:
                 ]
                 if session.last_played:
                     memory["last_interviewer_utterance"] = session.last_played[:250]
+                if self.earlier:
+                    memory["earlier_speech"] = list(self.earlier)
+                self.earlier.append(segment.text[-300:])
+                if session.worker is None and aside_to_interviewer(segment.text):
+                    return
                 try:
                     result = await observe(
                         session.worker,
@@ -207,6 +264,11 @@ class Recorder:
                 await session.refresh()
                 if session.ending or session.revision != segment.revision:
                     return
+                await session.apply_command(
+                    result.get("mode"), result.get("frequency"), segment.revision
+                )
+                if result.get("addressed") is True:
+                    await session.release(segment.started)
                 if result.get("decision") or any(
                     row.get("note_id") for row in result["observations"]
                 ):
@@ -265,6 +327,7 @@ class Recorder:
         self.checkpoint()
 
     async def drain(self):
+        self.flush()
         self.invalidate()
         if self.jobs:
             _, pending = await asyncio.wait(list(self.jobs), timeout=23)

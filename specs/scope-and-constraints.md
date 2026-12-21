@@ -29,6 +29,8 @@ During the session, show connection and sharing state, elapsed time, current foc
 | Conversational | Follow up naturally and wait for an answer. |
 | Proactive | Offer useful questions or critiques at natural breaks. Yield to the operator. |
 
+Recognise invitations and setting changes in the operator's own words. Phrase matching is a fast path, never the only route. In Quiet any direct question may be answered and the live model leaves think-aloud questions alone. Listen only needs a request addressed to the interviewer. The observer confirms wording the fast path missed. A reply that was muted or cut short stays visible with a control to play it, and enters the record only if heard.
+
 UI and spoken changes update the same visible settings. “What do you think?” invites one opinion. “Switch to design review” persists until changed and preserves frequency. Interrupting a reply ends that contribution. In Quiet, suppress greetings, routine acknowledgements and screen narration even during long pauses. A screen change, a completed save or an unsolicited lookup result never opens a turn.
 
 ## Example walkthrough

@@ -1041,3 +1041,17 @@ meter::-webkit-meter-optimum-value {
     display: none;
   }
 }
+#muted {
+  gap: 12px;
+}
+#mutedText {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.brief .notice {
+  margin-top: 10px;
+}

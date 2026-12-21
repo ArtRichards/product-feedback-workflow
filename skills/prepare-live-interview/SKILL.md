@@ -21,9 +21,10 @@ tool="${PRODUCT_FEEDBACK_WORKFLOW_DIR:-$HOME/opt/product-feedback-workflow}"
 
 Choose the profile slug and objective for this review. Omit the objective to reuse a saved one. The second command prints private JSON including the local drafts, selected sources, proposed changes and any conflicts. Present a short preview with uncertainties and relevant changes, omitting sensitive material. A request to preview is read-only.
 
+- The local product draft only quotes passages from the sources. Read the sources it cites and write the brief yourself in 500–900 tokens, under the draft's headings, then save it with `--product-brief-file`. State only what the sources support and leave unknowns open.
 - Check the product draft for business value, users, use cases, vocabulary and confirmed promises. Keep build, persona and review questions in the session draft. Use the actual evidence. Never infer a persona or objective to fill a blank.
 - Use `--prepare --save-briefs` with the same profile and inputs to persist requested drafts. For manual refinements or conflicts, prepare reviewed Markdown in a private location and pass `--product-brief-file` or `--session-brief-file` when saving. Preserve the user's edits. Recheck with `--prepare` and report the saved location.
-- Local preparation is sufficient. Only use `--refine product|session|both` with a selected text provider when the operator wants remote synthesis and the source material is appropriate to send. Never print keys or read credential files into the conversation.
+- Prefer writing the brief yourself over remote synthesis. Only use `--refine product|session|both` with a selected text provider when the operator wants remote synthesis and the source material is appropriate to send. Never print keys or read credential files into the conversation.
 
 ## Launch when requested
 

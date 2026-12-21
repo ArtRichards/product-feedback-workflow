@@ -283,15 +283,19 @@ uses this same interface.
 
 - **Product brief** covers business value, users, workflows and promises.
   **Session brief** covers the objective, project and build. The local generator
-  selects short passages from the configured sources and leaves gaps open.
+  quotes whole passages from the configured sources, filed by the heading they
+  sit under, and leaves gaps open. It does not summarise. The product brief card
+  says so and offers **Write a summary** when a text model is selected.
   Inspect and edit both, check source changes, load earlier versions or uncheck
   either brief. Token counts are estimates. Oversized edits require review.
 - **Save briefs** persists selected text. **Start** also saves the checked
   versions and pins them for that interview. Changed sources produce a proposal
   alongside the saved text. Existing manual changes take precedence on conflict.
   Check for changes if another editor has modified a file.
-- The editor's optional **Refine** action sends the displayed category of
-  material to the chosen text service. Use `--prepare --refine product` for
+- **Write a summary** opens the editor's **Write with** action, which sends the
+  displayed category of material to the chosen text service after you confirm.
+  The result replaces an untouched draft and is shown beside edited text for
+  review. Use `--prepare --refine product` for
   the equivalent explicit CLI call. `--prepare --save-briefs` saves local
   proposals. Supply reviewed Markdown via `--product-brief-file` or
   `--session-brief-file` to resolve conflicts or persist custom text.
@@ -308,11 +312,24 @@ model is independently selectable. The local option stores transcript segments
 as notes and searches locally. A text model can separate issues, record decisions
 and update earlier observations. Sending stills to this worker is opt-in.
 
-**Feedback capture** and **Quiet** are the defaults. To change the role, try
-“Switch into design review” or “Back to taking feedback”. A one-off “What do you
-think?” invites one reply. In **Listen only**, use **Ask** to explicitly invite
-a response to the next spoken question. Voice command recognition uses English
-phrases. The controls work independently of speech recognition.
+**Feedback capture** and **Quiet** are the defaults. Change the role or how
+much the interviewer speaks in your own words, such as “let's do a design
+review”, “just listen for a bit” or “you can talk again”. Ask for a reply any
+way you like. In Quiet any question can be answered, and the interviewer is
+told to leave questions you ask yourself alone. **Listen only** needs a request
+addressed to the interviewer, or **Ask**. English phrases are recognised at
+once. With a notes model selected, other wording and other languages are
+recognised a few seconds later. The controls work independently of speech.
+
+A reply that was muted or cut short is never lost. It appears under the
+caption as **Reply muted** or **Reply interrupted** with a **Play** button
+(Alt + R, also in the mini panel). Only replies you actually hear enter the
+transcript. A permit that arrives after the interviewer started speaking plays
+the reply from its first word.
+
+Speech is grouped into thoughts before notes are extracted. A finished
+sentence is processed after about three seconds of silence, an unfinished one
+after about eleven, so a long pause mid-idea stays in one note.
 
 Click **Share screen** to select a tab, window or display. Only share surfaces
 you are authorised to send. **Mini panel** keeps controls over the product in

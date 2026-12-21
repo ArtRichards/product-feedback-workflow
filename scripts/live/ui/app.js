@@ -23,7 +23,7 @@ let call,
   lastFrequency = "quiet",
   askTimer,
   startTime = 0;
-const media = new Media(send, notify, sync);
+const media = new Media(send, notify, sync, held);
 listen(media, eventReceived);
 
 async function eventReceived(msg) {
@@ -43,8 +43,14 @@ async function eventReceived(msg) {
       updateCall(msg);
       break;
     case "permission":
-      media.permit(msg.id);
+      media.permit(msg.id, msg.held, msg.reason === "replay");
       if (msg.reason === "ask") armAsk();
+      break;
+    case "muted":
+      held("muted", msg.text);
+      break;
+    case "hint":
+      notify(msg.message);
       break;
     case "interrupt":
       media.interrupt(msg.id);
@@ -168,7 +174,8 @@ function sync(active) {
   if (!call || !live) return;
   if (typeof active === "boolean") {
     speaking = active;
-    if (!active) disarmAsk();
+    if (active) clearHeld();
+    else disarmAsk();
   }
   const status = call.status,
     ready = status === "connected",
@@ -189,7 +196,10 @@ function sync(active) {
     finished: "Saved",
   };
   $("status").textContent = label[status];
-  if (!ready) $("reconfigure").hidden = true;
+  if (!ready) {
+    $("reconfigure").hidden = true;
+    if (!$("muted").hidden) clearHeld();
+  }
   $("status").className = "status " + (ready ? "ready" : paused ? "paused" : "");
   $("screen").hidden = !media.sharing;
   $("placeholder").hidden = media.sharing;
@@ -214,6 +224,30 @@ function sync(active) {
   rename("mic", media.muted ? "Unmute" : "Mute", "mic");
   syncMini();
 }
+// A reply that was muted or cut short stays available. Nothing is lost to a missed cue.
+let heldTimer;
+function held(kind, text) {
+  if (!live || call?.status !== "connected") return;
+  if (text) $("muted").dataset.text = text;
+  const words = $("muted").dataset.text;
+  $("mutedText").textContent =
+    (kind === "interrupted" ? "Reply interrupted" : "Reply muted") + (words ? " · " + words : "");
+  $("replay").textContent = kind === "interrupted" ? "Play again" : "Play reply";
+  $("muted").hidden = $("replay").hidden = false;
+  clearTimeout(heldTimer);
+  heldTimer = setTimeout(clearHeld, 45000);
+  syncMini();
+}
+function clearHeld() {
+  clearTimeout(heldTimer);
+  $("muted").hidden = $("replay").hidden = true;
+  delete $("muted").dataset.text;
+  syncMini();
+}
+$("replay").onclick = () => {
+  clearHeld();
+  send({ type: "replay" });
+};
 function armAsk() {
   clearTimeout(askTimer);
   $("ask").setAttribute("aria-pressed", "true");
@@ -269,7 +303,7 @@ $("finish").onclick = () =>
   });
 document.addEventListener("keydown", (event) => {
   if (!live || !event.altKey || event.repeat || $("dialog").open) return;
-  const id = { a: "ask", p: "pause", l: "listen" }[event.key.toLowerCase()];
+  const id = { a: "ask", p: "pause", l: "listen", r: "replay" }[event.key.toLowerCase()];
   if (id && !$(id).hidden) {
     event.preventDefault();
     $(id).click();
@@ -335,7 +369,7 @@ $("mini").onclick = () =>
       mini.close();
       return;
     }
-    mini = await window.documentPictureInPicture.requestWindow({ width: 380, height: 205 });
+    mini = await window.documentPictureInPicture.requestWindow({ width: 380, height: 250 });
     const doc = mini.document;
     doc.head.append(document.querySelector("link[rel=stylesheet]").cloneNode());
     doc.body.className = "mini";
@@ -351,6 +385,7 @@ $("mini").onclick = () =>
     for (const ids of [
       ["mic", "still", "finish"],
       ["ask", "listen", "pause", "retry"],
+      ["replay"],
     ]) {
       const bar = el("div", "", "bar");
       for (const id of ids) {

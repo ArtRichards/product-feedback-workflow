@@ -51,6 +51,12 @@ SCHEMAS = {
             "focus": {"type": "string"},
             "decision": {"type": "string"},
             "clarify": {"type": "boolean"},
+            "addressed": {"type": "boolean"},
+            "mode": {"type": "string", "enum": ["", "feedback", "discovery", "design"]},
+            "frequency": {
+                "type": "string",
+                "enum": ["", "listen", "quiet", "conversational", "proactive", "resume"],
+            },
             "observations": {
                 "type": "array",
                 "items": object_schema(

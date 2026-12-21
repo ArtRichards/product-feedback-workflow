@@ -18,4 +18,15 @@ The operator chose a quiet interviewer and separate analysis. The technical desi
 
 The [selected approach](options-comparison.md) uses one application-owned record. An independent observer extracts evidence during silence. Provider adapters expose capabilities and the local controller enforces playback and tool permissions. Use a private file tree alongside the manifest and preserve existing session exports.
 
+## 2026-12-21 — Review fixes
+
+Operator review found that the speaker depended on a short phrase list, the offline product brief was unreadable, spoken setting changes had to be a whole utterance and a thought was cut at each pause. The operator asked for usable behaviour without over-limiting phrases.
+
+- The browser holds provider speech instead of discarding it. A late permit plays a reply from its first word, and the operator can play a muted or interrupted reply. Operator speech during or after a reply makes it ineligible for automatic release.
+- Quiet opens the speaker after any direct question or request. Listen only requires a request addressed to the interviewer. The observer returns `addressed`, `mode` and `frequency` so other wording still works a few seconds later.
+- A continuation within six seconds of a question keeps the invitation. Speaking over a reply still ends it.
+- The recorder groups transcript fragments into one thought before extraction and passes the preceding speech as context. Privacy pause keeps a buffered thought verbatim.
+- The offline product draft quotes whole passages filed by their source heading. Summarising stays an explicit action and is offered on the brief card.
+- Gemini cannot be given a line to say mid-session, so a clarification is shown on screen and kept under Questions.
+
 The choice of worker models, exact token thresholds and module names can change with evidence. Provider selection, operator edits and the separation between feedback and interviewer opinion must survive those changes.
