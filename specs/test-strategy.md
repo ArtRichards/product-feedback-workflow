@@ -1,0 +1,45 @@
+# How to verify the interview experience
+
+Lifecycle: active
+Role: outline
+Project: live-interviewer
+Updated: 2026-12-21
+
+Related:
+- references: scope-and-constraints.md
+
+## Acceptance walkthrough
+
+Use a fictional product, a synthetic screen and a scripted reviewer. Measure what reaches the speakers and what persists on disk. A model transcript alone cannot show whether the user was interrupted.
+
+| Situation | Observable result |
+|---|---|
+| Start in Feedback capture and Quiet. Browse for 60 seconds and pause for ten seconds mid-idea. | No greeting, filler, screen narration or repeated prompt. |
+| Describe three distinct problems without requesting a response. | Three attributable notes appear even with no assistant speech or note tool calls. |
+| Leave a minor detail open and then clarify it. | The pending question disappears. A material unresolved ambiguity allows at most one focused question at a natural break. |
+| Ask for one design opinion, then continue. | One answer. The previous mode and frequency remain in effect. A persistent verbal mode change updates the visible setting. |
+| Interrupt a reply, then select Listen only. | Old audio never resumes. Silence continues until explicitly invited. Suppressed output is absent from the conversation record. |
+| Correct a note ten minutes later, then reconnect. | Same ID, updated observation, latest correction and open issue restored. No greeting or duplicated events. |
+| Ask a product question and change topic before a delayed result arrives. | Only the permitted scope was searched. The old result cannot interrupt or alter the new topic. |
+| Pause on a private page, resume and save with a pending still. | No new paused media leaves the browser or becomes evidence. Save settles outstanding work and marks any missing frame. |
+| Hand off the result. | Another model can trace statements, corrections and evidence into one report without promoting a suggestion to a user decision. |
+
+## Context and tool checks
+
+- Exercise UI and skill against the same manifest. A first run generates missing briefs. A second unchanged run makes zero generation calls. Change a source, remove another and edit the same paragraph manually. Verify the diff, preservation of edits, source warnings, independent inclusion and reconnect with the earlier revision.
+- Index two historical reports with the same local finding ID. Confirm independent evidence, scoped search and excerpts containing the matching terms. Ensure archives, unselected roots and generated context cannot leak into broad results.
+- Call the update tool through the live dispatcher, including malformed arguments, duplicate delivery and unknown IDs. Confirm exactly one result per call, preservation of accepted edits and clear failures.
+- Replay concurrent transcript fragments, delayed screenshots, disconnection, out-of-order results and stop. Validate speaker attribution, idempotent writes and recovery. Vary ordering and wording beyond the examples.
+- Run the same session contract through each provider adapter with only its own dependencies configured. Verify Gemini receives supported messages and disabled providers receive no requests.
+
+## Verification approach
+
+| Area | Proposed coverage | Evidence |
+|---|---|---|
+| Foundation and CLI documentation | Lite | Managed document check and source snapshot comparison |
+| Context, UI and observation behaviour | Standard | Unit tests, real file operations, browser replay and a walkthrough |
+| Media routing, credentials, privacy and concurrent saves | Additional targeted checks | Inspect network destinations, blocked intervals, recovery after injected faults and actual playback |
+
+These are proposed checks for the future implementation. The [runbook](env-and-tooling.md) records current commands and timings. Use the focused suite during edits and full discovery for the integrated change. Recheck on changes to code, dependencies, prompts, fixtures or configuration. Record timing and any unverified paths with the result.
+
+Use real storage, indexing and policy logic. Simulate external model transports and device faults offline. Keep browser replays local with synthetic media, temporary directories and separate profiles. Save diagnostic captures outside the checkout. No existing hidden, scheduled deep or browser gate is assumed. A live provider walkthrough is a distinct check and can incur charges. Use an authorised test account and synthetic material. Escalate a proposed change that would widen data access, introduce a provider or destructively migrate evidence.
