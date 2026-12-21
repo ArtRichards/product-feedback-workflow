@@ -60,7 +60,10 @@ SCHEMAS = {
             "observations": {
                 "type": "array",
                 "items": object_schema(
-                    {field: {"type": ["string", "null"]} for field in NOTE_FIELDS}
+                    {
+                        **{field: {"type": ["string", "null"]} for field in NOTE_FIELDS},
+                        "source_part": {"type": ["integer", "null"]},
+                    }
                 ),
             },
         }
@@ -111,14 +114,22 @@ class TextModel:
         self.provider, self.model, self.key = provider, model, key
 
     async def json(
-        self, instructions: str, payload: dict, image: bytes | None = None, *, schema: str
+        self,
+        instructions: str,
+        payload: dict,
+        images: dict[int, bytes] | None = None,
+        *,
+        schema: str,
     ) -> dict:
         data = json.dumps(payload, ensure_ascii=False)
         shape = SCHEMAS[schema]
         try:
             if self.provider == "openai":
                 content = [{"type": "input_text", "text": data}]
-                if image:
+                for number, image in (images or {}).items():
+                    content.append(
+                        {"type": "input_text", "text": f"Screen for speech part {number}"}
+                    )
                     mime = "image/png" if image.startswith(b"\x89PNG") else "image/jpeg"
                     url = f"data:{mime};base64," + base64.b64encode(image).decode("ascii")
                     content.append({"type": "input_image", "image_url": url})
@@ -152,7 +163,8 @@ class TextModel:
                 from google.genai import types
 
                 parts = [types.Part.from_text(text=data)]
-                if image:
+                for number, image in (images or {}).items():
+                    parts.append(types.Part.from_text(text=f"Screen for speech part {number}"))
                     mime = "image/png" if image.startswith(b"\x89PNG") else "image/jpeg"
                     parts.append(types.Part.from_bytes(data=image, mime_type=mime))
                 async with genai.Client(api_key=self.key).aio as client:
@@ -193,7 +205,12 @@ def verbatim(text: str) -> dict:
 
 
 async def observe(
-    model: TextModel | None, text: str, memory: dict, image: bytes | None, context: str
+    model: TextModel | None,
+    text: str,
+    memory: dict,
+    images: dict[int, bytes] | None,
+    context: str,
+    parts: list[dict],
 ) -> dict:
     if model is None:
         return verbatim(text)
@@ -204,8 +221,9 @@ async def observe(
                 "brief": context,
                 "working_memory": memory,
                 "latest_user_speech": text,
+                "speech_parts": parts if len(parts) > 1 else [],
             },
-            image,
+            images,
             schema="observation",
         ),
         timeout=20,
@@ -213,7 +231,18 @@ async def observe(
     rows = result.get("observations")
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise ProviderError("No valid observation list. Preserved the original feedback.")
-    result["observations"] = [observation_fields(row, visual=bool(image)) for row in rows[:12]]
+    cleaned = []
+    for row in rows[:12]:
+        source = row.get("source_part")
+        # Legacy single-note responses omitted this field. Explicit null is
+        # different: the observer could not establish a reliable match.
+        if "source_part" not in row and len(rows) == len(parts) == 1:
+            source = 1
+        if type(source) is not int or not 1 <= source <= len(parts):
+            source = None
+        fields = observation_fields(row, visual=source in (images or {}))
+        cleaned.append({**fields, "source_part": source})
+    result["observations"] = cleaned
     return result
 
 

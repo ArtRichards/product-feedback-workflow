@@ -177,7 +177,18 @@ class Workspace:
         self.manifest = manifest.expanduser().resolve() if manifest else None
         self.config = build_context_config(args, self.manifest)
         self.original = copy.deepcopy(self.config)
-        identity = digest([str(self.manifest), self.config.product])[:14]
+        # A manifest is a stable workspace even when its contents change. Without
+        # one, bind edits to the exact set of declared roots, including their roles.
+        # Never import old name-only profiles into an unrelated product.
+        if self.manifest:
+            owner = str(self.manifest)
+        else:
+            owner = {
+                scope: sorted({str(path) for path in getattr(self.config, attr)})
+                for scope, attr in SCOPE_FIELDS.items()
+                if getattr(self.config, attr)
+            } or {"directory": str(Path.cwd().resolve())}
+        identity = digest([owner, self.config.product])[:14]
         base = self.manifest.parent if self.manifest else ROOT
         if base == ROOT or ROOT in base.parents:
             base = Path.home() / ".local/share/product-feedback-workflow"

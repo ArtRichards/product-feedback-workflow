@@ -1,9 +1,7 @@
 """Mode changes are persistent. An invitation to contribute is not.
 
-Phrase matching here is a fast path, not the authority. It errs towards letting the
-interviewer answer in Quiet, where the live model still decides whether a question was
-meant for it. The observer confirms missed invitations and commands a moment later, and
-the browser keeps a muted reply so the operator can always hear it.
+Only clear cues should open playback immediately. The observer can confirm
+other wording later, and the operator can explicitly replay a muted answer.
 """
 
 from __future__ import annotations
@@ -30,7 +28,7 @@ _FILLER = (
 )
 _LEAD = _FILLER + (
     r"(?:(?:let's|lets|let us|can you|could you|would you|will you|can we|could we|shall we|"
-    r"i'd like (?:you )?to|i would like (?:you )?to|i want (?:you )?to|i think we should|"
+    r"i'd like you to|i would like you to|i want you to|"
     r"we should|we can|you can|you should|you may|feel free to|just|please|go ahead and|now) )*"
 )
 _TAIL = (
@@ -95,7 +93,7 @@ _BEHAVIOUR = (
     ),
 )
 _STRONG_LEAD = (
-    r"\b(?:let's|lets|can you|could you|would you|please|i want (?:you )?to|i'd like (?:you )?to|"
+    r"\b(?:let's|lets|can you|could you|would you|please|i want you to|i'd like you to|"
     r"we should|shall we|can we) "
 )
 _CANCEL = re.compile(
@@ -104,32 +102,30 @@ _CANCEL = re.compile(
     r"(?: (?:that|it|please|thanks))*"
 )
 
-# An explicit request to the interviewer, wherever it appears in the sentence.
-_ADDRESS = re.compile(
-    r"\b(?:what|how|why|where|which|who|when) (?:do|would|did|can|could|should|will|are|were|have|might) you\b|"
-    r"\b(?:can|could|would|will|do|did|have|are|should|were|don't|wouldn't|won't|aren't|haven't|couldn't) you\b|"
-    r"\bwhat(?:'s| is| are| was) your\b|"
-    r"\byour (?:thoughts?|opinions?|take|views?|questions?|feedback|suggestions?|advice|ideas?|reaction|"
-    r"sense|read|input|perspective|recommendations?|impression|verdict|critique)\b|"
-    r"\b(?:any|got|more|other|further) (?:thoughts|questions|ideas|suggestions|concerns|feedback|opinions?|comments|objections)\b|"
-    r"^thoughts$|\bthoughts on\b|\bwhat about you\b|\blet me know\b|"
-    r"\b(?:i'd|i would) (?:like|love|appreciate|welcome|value) (?:your|to (?:hear|know|get))\b|"
-    r"\bi (?:want|need) (?:your|to (?:hear|know) (?:what you|your))\b|"
-    r"\b(?:curious|wondering|interested)(?: to (?:hear|know))? (?:what|whether|if|how) you\b|"
-    r"\bwhat you (?:think|make of|reckon)\b|"
-    r"(?:^|, |\band |\bso |\bthen |\bok(?:ay)? |\bplease |\bnow )(?:tell me|give me|remind me|ask me|ask away|"
-    r"ask your|help me|show me|talk me through|walk me through|challenge (?:me|my|this|that)|critique|explain|"
-    r"go ahead|weigh in|chime in|jump in|look up|search for|"
-    r"(?:check|search|verify|consult) (?:the |our |my |that in the )?(?:docs?|spec\w*|documentation|documents?|code|"
-    r"codebase|tickets?|sources?|baseline|charter|milestones?|reports?))\b|"
-    r"^(?:(?:hey|ok(?:ay)?|so) )*(?:interviewer|assistant|gpt|gemini)\b"
+# Match the beginning of a request, never just a noun inside a statement.
+# In particular, "your feedback" is also the name of a common UI control.
+_DIRECT = re.compile(
+    _FILLER + r"(?:"
+    r"(?:what|how|why|where|which|who|when) (?:do|would|did|can|could|should|will|are|were|have|might) you \w+|"
+    r"(?:what(?:'s| is| are| was)|i'd like|i want|i need|i would like) your (?:opinion|take|thoughts|advice|view|verdict)|"
+    r"(?:(?:can|could|would|will) you (?:please )?)?(?:tell me|give me|remind me|ask me|help me|show me|"
+    r"walk me through|review|challenge me|challenge my|critique|explain|look up|search for|"
+    r"(?:check|search|verify|consult) (?:the |our |my )?(?:docs?|specs?|documentation|documents?|code|tickets?|sources?|milestones?))|"
+    r"(?:do|did|can|could|would) you (?:think|recommend|suggest|mean|agree|remember|see|hear|understand)|"
+    r"(?:any|your) (?:thoughts|questions|ideas|suggestions|comments|feedback)(?: on .+| about .+)?$|"
+    r"what questions (?:do you|are)|(?:do you have|have you got) (?:any )?questions|"
+    r"go ahead and ask|ask away|weigh in|chime in|thoughts$|what about you$"
+    r")\b"
 )
-_ASIDE = re.compile(r"^(?:(?:hmm+|um+|uh+|oh|so|and|well) )*(?:i wonder|i guess|i suppose|maybe|perhaps|wonder)\b")
 _QUESTION = re.compile(
-    r"^(?:(?:so|and|but|ok(?:ay)?|hmm+|um+|uh+|oh|well|now|wait) )*(?:"
-    r"(?:what|which|where|why|how|who|when)(?:'s)? (?:is|are|was|were|do|does|did|can|could|would|should|will|about)|"
-    r"(?:is|are|was|were|am|do|does|did|can|could|would|should|will|shall|has|have|isn't|doesn't|shouldn't|wouldn't) "
-    r"(?:it|this|that|these|those|there|i|we|they|the))\b"
+    _FILLER
+    + r"(?:(?:would|should|could|can|is|are|am|does|do) (?:it|this|that|these|those|i|we|the)|"
+    r"(?:what|how|when|which|why|where|who) (?:is|are|does|should|would|can|could))\b"
+)
+# Recognition of an invitation and discarding an input are separate decisions.
+_PURE_CUE = re.compile(
+    _FILLER + r"(?:what do you think|what(?:'s| is) your take|your thoughts|any thoughts|"
+    r"any questions|go ahead and ask|ask away|your opinion|thoughts)"
 )
 
 
@@ -191,41 +187,34 @@ def cancelled(text: str) -> bool:
 
 
 def addressed(text: str) -> bool:
-    """An explicit request for the interviewer to respond, in the last two sentences."""
+    """A direct request can follow feedback in the same spoken sentence."""
     for sentence in sentences(text)[-2:]:
         if sentence.startswith(('"', "“", "'")):
             continue
-        if _ADDRESS.search(normalise(sentence)):
-            return True
+        for clause in re.split(r"[,;—]\s*", sentence):
+            if not clause.startswith(('"', "“", "'")) and _DIRECT.match(normalise(clause)):
+                return True
     return False
 
 
 def invited(text: str, strict: bool = False) -> bool:
-    """A pause, a quoted question or a routine save is never an invitation.
-
-    Listen only (strict) needs an explicit request. Quiet also lets through any direct
-    question, leaving the live model to ignore one the speaker asked themselves.
-    """
+    """Let ambiguous speech settle before deciding that a reply was requested."""
     if addressed(text):
         return True
     parts = sentences(text)
     if strict or not parts:
         return False
-    sentence = parts[-1]
-    words = normalise(sentence)
-    if sentence.startswith(('"', "“", "'")) or not words or _ASIDE.match(words):
-        return False
-    return sentence.rstrip().endswith("?") or bool(_QUESTION.match(words))
+    last = parts[-1]
+    return (
+        last.endswith("?")
+        and not last.startswith(('"', "“", "'"))
+        and bool(_QUESTION.match(normalise(last)))
+    )
 
 
 def aside_to_interviewer(text: str) -> bool:
-    """A short request with no feedback of its own, such as "What do you think?"."""
-    parts = sentences(text)
-    return (
-        bool(parts)
-        and len(text) < 90
-        and all(_ADDRESS.search(normalise(part)) for part in parts)
-    )
+    """Only omit a standalone conversational cue from verbatim voice notes."""
+    return not text.startswith(('"', "“", "'")) and bool(_PURE_CUE.fullmatch(normalise(text)))
 
 
 @dataclass

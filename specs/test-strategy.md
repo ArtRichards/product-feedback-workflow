@@ -14,11 +14,14 @@ Use a fictional product, a synthetic screen and a scripted reviewer. Measure wha
 
 | Situation | Observable result |
 |---|---|
-| Start in Feedback capture and Quiet. Browse for 60 seconds and pause for ten seconds mid-idea. | No greeting, filler, screen narration or repeated prompt. |
+| Start in Feedback capture and Quiet. Browse for 60 seconds and pause for ten seconds mid-idea. | No greeting, filler, screen narration or repeated prompt. The resumed thought is recorded as one note. |
 | Describe three distinct problems without requesting a response. | Three attributable notes appear even with no assistant speech or note tool calls. |
 | Leave a minor detail open and then clarify it. | The pending question disappears. A material unresolved ambiguity allows at most one focused question at a natural break. |
 | Ask for one design opinion, then continue. | One answer. The previous mode and frequency remain in effect. A persistent verbal mode change updates the visible setting. |
 | Interrupt a reply, then select Listen only. | Old audio never resumes. Silence continues until explicitly invited. Suppressed output is absent from the conversation record. |
+| Interrupt a muted reply mid-replay, then play it again. | The unheard ending stays out of the transcript and events until the complete attempt. Both attempts refer to the same reply ID. |
+| Select Listen only while a model is still deciding whether to speak. | The note saves. The late result cannot grant speech or change the settings. |
+| Describe two screens in one thought. | Match notes to source parts even if returned in reverse order. A missing frame never shifts another note’s image. |
 | Correct a note ten minutes later, then reconnect. | Same ID, updated observation, latest correction and open issue restored. No greeting or duplicated events. |
 | Ask a product question and change topic before a delayed result arrives. | Only the permitted scope was searched. The old result cannot interrupt or alter the new topic. |
 | Pause on a private page, resume and save with a pending still. | No new paused media leaves the browser or becomes evidence. Save settles outstanding work and marks any missing frame. |

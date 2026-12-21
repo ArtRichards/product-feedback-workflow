@@ -31,6 +31,7 @@ class Segment:
     revision: int
     epoch: int
     started: float = 0.0
+    policy_revision: int = 0
 
 
 class Recorder:
@@ -50,8 +51,7 @@ class Recorder:
         # A thought often spans several pauses. Collect its fragments before extracting
         # notes: briefly after a finished sentence, longer after a trailing one.
         self.delays = (2.0, 10.0)
-        self.draft: list[Segment] = []
-        self.draft_frame: asyncio.Task | None = None
+        self.draft: list[tuple[Segment, asyncio.Task[Frame | None]]] = []
         self.timer: asyncio.TimerHandle | None = None
         self.earlier: deque[str] = deque(maxlen=3)
         self.memory_file = self.store.output_dir / "working-memory.json"
@@ -172,62 +172,58 @@ class Recorder:
         else:
             await self.session.notice("No still captured. Check that sharing is active.")
 
-    def submit(self, segment: Segment):
-        if not self.draft:
-            # Capture while the operator is still looking at what they describe.
-            self.draft_frame = asyncio.create_task(self.frame())
-        self.draft.append(segment)
+    def continuing(self):
+        # The first new word matters, even before the next transcript settles.
         if self.timer:
             self.timer.cancel()
+            self.timer = None
+
+    def submit(self, segment: Segment):
+        self.continuing()
+        # Sample each part now, rather than after a potentially slow worker.
+        self.draft.append((segment, asyncio.create_task(self.frame())))
         text = segment.text.rstrip()
-        finished = text.endswith((".", "!", "?")) and not text.endswith("...")
-        if sum(len(part.text) for part in self.draft) > 1500:
+        finished = text.endswith((".", "!", "?")) and not text.endswith(("...", "…"))
+        if len(self.draft) >= 4 or sum(len(part.text) for part, _ in self.draft) > 1500:
             self.flush()
             return
         self.timer = asyncio.get_running_loop().call_later(
             self.delays[0 if finished else 1], self.flush
         )
 
-    def take_draft(self):
-        if self.timer:
-            self.timer.cancel()
-        self.timer = None
-        parts, frame = self.draft, self.draft_frame
-        self.draft, self.draft_frame = [], None
-        if not parts:
-            return None, None
+    def flush(self, *, verbatim_only=False):
+        self.continuing()
+        if not self.draft:
+            return
+        draft, self.draft = self.draft, []
+        parts = [part for part, _ in draft]
+        captures = [task for _, task in draft]
         thought = Segment(
             " ".join(part.text for part in parts),
             parts[0].source_time,
             parts[-1].revision,
             parts[-1].epoch,
             parts[0].started,
+            parts[0].policy_revision,
         )
-        return thought, frame
-
-    def flush(self):
-        segment, frame = self.take_draft()
-        if not segment:
+        if verbatim_only or len(self.jobs) >= 12:
+            for task in captures:
+                task.cancel()
+            if not verbatim_only:
+                self.store.mark_gap("Observer queue full. Kept the original words.")
+                self.session.spawn(self.session.refresh())
+            self.apply(verbatim(thought.text), thought, parts, {})
             return
-        if len(self.jobs) >= 12:
-            frame.cancel()
-            self.store.mark_gap("Observer queue full. Kept the original words.")
-            self.apply(verbatim(segment.text), segment, None)
-            self.session.spawn(self.session.refresh())
-            return
-        self.spawn(self.process(segment, frame))
+        self.spawn(self.process(thought, parts, captures))
 
-    def keep_draft(self):
-        """Privacy pause. Keep words already spoken without another model call."""
-        segment, frame = self.take_draft()
-        if segment:
-            frame.cancel()
-            self.apply(verbatim(segment.text), segment, None)
-
-    async def process(self, segment: Segment, frame: asyncio.Task):
+    async def process(self, segment: Segment, parts: list[Segment], captures: list[asyncio.Task]):
         try:
             async with self.writer:
-                image = await frame
+                frames = {
+                    number: frame
+                    for number, frame in enumerate(await asyncio.gather(*captures), 1)
+                    if frame is not None
+                }
                 session = self.session
                 if session.paused or segment.epoch != session.epoch:
                     return
@@ -248,8 +244,14 @@ class Recorder:
                         session.worker,
                         segment.text,
                         memory,
-                        image.data if self.send_stills and image else None,
+                        {n: frame.data for n, frame in frames.items()}
+                        if self.send_stills
+                        else None,
                         session.brief,
+                        [
+                            {"part": n, "time": part.source_time, "text": part.text}
+                            for n, part in enumerate(parts, 1)
+                        ],
                     )
                 except (TimeoutError, RuntimeError) as exc:
                     result = verbatim(segment.text)
@@ -260,13 +262,13 @@ class Recorder:
                     await session.notice(detail + " Keeping your words as notes.")
                 if session.paused or segment.epoch != session.epoch:
                     return
-                self.apply(result, segment, image)
+                self.apply(result, segment, parts, frames)
                 await session.refresh()
-                if session.ending or session.revision != segment.revision:
+                if not session.can_respond(segment):
                     return
-                await session.apply_command(
-                    result.get("mode"), result.get("frequency"), segment.revision
-                )
+                await session.apply_command(result.get("mode"), result.get("frequency"), segment)
+                if not session.can_respond(segment):
+                    return
                 if result.get("addressed") is True:
                     await session.release(segment.started)
                 if result.get("decision") or any(
@@ -280,18 +282,24 @@ class Recorder:
                 ):
                     question = self.store.notes[self.active_id].open_questions
                     if question:
-                        session.spawn(session.clarify(question, segment.revision))
+                        session.spawn(session.clarify(question, segment))
         finally:
-            if not frame.done():
-                frame.cancel()
+            for task in captures:
+                if not task.done():
+                    task.cancel()
 
-    def apply(self, result: dict, segment: Segment, image: Frame | None):
+    def apply(self, result: dict, segment: Segment, parts: list[Segment], frames: dict[int, Frame]):
         focus = result.get("focus")
         if isinstance(focus, str) and focus.strip():
             self.focus = focus.strip()[:160]
-        filename = ""
+        filenames = {}
         for row in result["observations"]:
             row = row.copy()
+            # A local verbatim note covers the entire thought. For distinct
+            # findings, an ambiguous reference must never borrow another frame.
+            whole = "source_part" not in row
+            source = row.pop("source_part", None)
+            evidence = parts[source - 1] if source else segment
             target = row.pop("note_id", "")
             if target and self.edited.get(target, -1) > segment.revision:
                 self.store.mark_gap(
@@ -307,15 +315,19 @@ class Recorder:
                 self.active_id = target
                 self.correction = segment.text[:180]
             else:
-                row["spoken_feedback"] = row.get("spoken_feedback") or segment.text
-                row["title"] = row.get("title") or segment.text[:90]
-                note = self.store.log_feedback_note(**row, source_time=segment.source_time)
+                row["spoken_feedback"] = row.get("spoken_feedback") or evidence.text
+                row["title"] = row.get("title") or evidence.text[:90]
+                note = self.store.log_feedback_note(**row, source_time=evidence.source_time)
                 self.active_id = note.note_id
-            if image:
-                if not filename:
-                    filename = self.attach(self.active_id, image)
+            for number, image in frames.items():
+                if not whole and number != source:
+                    continue
+                if number not in filenames:
+                    filenames[number] = self.attach(self.active_id, image)
                 else:
-                    self.store.update_feedback_note(self.active_id, still_filename=filename)
+                    self.store.update_feedback_note(
+                        self.active_id, still_filename=filenames[number]
+                    )
         choice = result.get("decision")
         if isinstance(choice, str) and choice.strip():
             self.store.record_decision(

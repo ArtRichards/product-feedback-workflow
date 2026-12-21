@@ -10,12 +10,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from live.profiles import LEVELS, Profiles, merge_sections
+from live.profiles import LEVELS, MAX_CHARS, TARGET, Profiles, merge_sections, tokens
 from live.workers import research
 from live_context import ContextConfig, ProductContextIndex
 from live_session import Workspace, parse_args
@@ -191,6 +191,66 @@ class ProfileTests(unittest.TestCase):
         preview = self.ws.inspect("invite").preview()
         self.assertEqual(preview["briefs"]["session"]["saved"], result["effective"]["session"])
         self.assertEqual(preview["briefs"]["session"]["state"], "current")
+
+    def test_manifest_free_profiles_are_bound_to_product_and_resolved_sources(self):
+        second = self.root / "other.md"
+        second.write_text("A different product with a different buyer.")
+        with patch.object(Path, "home", return_value=self.root):
+
+            def workspace(*args):
+                return Workspace(parse_args(list(map(str, args))))
+
+            studio = workspace("--baseline", self.baseline)
+            payments = workspace("--baseline", second)
+            self.assertNotEqual(studio.directory, payments.directory)
+            original = studio.inspect("general", "Studio approvals")
+            original.commit(
+                studio.inspect("general", **original.inputs),
+                {"product": "Studio-only notes", "session": "Studio approvals"},
+                list(LEVELS),
+            )
+            self.assertNotIn("Studio", str(payments.inspect().preview()))
+            self.baseline.write_text("Updated source under the same product.")
+            self.assertEqual(studio.directory, workspace("--baseline", self.baseline).directory)
+            self.assertNotEqual(studio.directory, workspace("--docs", self.baseline).directory)
+            both = workspace("--baseline", self.baseline, "--baseline", second)
+            self.assertEqual(
+                both.directory,
+                workspace("--baseline", second, "--baseline", self.baseline).directory,
+            )
+            self.assertNotEqual(both.directory, studio.directory)
+
+    def test_dense_generation_fits_the_live_budget_without_rewriting_identifiers(self):
+        for i in range(3):
+            text = f"# Demo {i}\n"
+            for title in (
+                "Product",
+                "Business value",
+                "People and problems",
+                "Core workflows",
+                "Commitments",
+                "Glossary",
+            ):
+                line = f"The review_status value is 2 * 3 for {title} {i} "
+                line += "item " * ((296 - len(line)) // 5)
+                text += f"\n## {title}\n{line}end.\n"
+            (self.source / f"{i}.md").write_text(text)
+        profile = self.ws.inspect()
+        brief = profile.briefs["product"]
+        self.assertIn("review_status value is 2 * 3", brief.generated)
+        self.assertLessEqual(len(brief.generated), MAX_CHARS["product"])
+        self.assertLessEqual(tokens(brief.generated), TARGET["product"])
+        self.assertEqual(len(brief.sources), 6)
+        for citations in brief.sources.values():
+            self.assertTrue(citations)
+        self.save(profile)
+        self.assertEqual(self.ws.inspect().briefs["product"].saved, brief.generated)
+
+    def test_long_unbroken_claim_is_not_clipped_into_a_promise(self):
+        self.baseline.write_text(
+            "# Product\nWe support " + "every version " * 40 + "only on private beta."
+        )
+        self.assertNotIn("We support", self.ws.inspect().briefs["product"].generated)
 
     def test_separate_products_have_distinct_storage(self):
         other = self.root / "other.json"

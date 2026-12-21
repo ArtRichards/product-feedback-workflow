@@ -281,11 +281,19 @@ drafts and changes without saving. The last opens setup. Use `--no-open` for a
 headless launcher. The [prepare-live-interview skill](skills/prepare-live-interview/SKILL.md)
 uses this same interface.
 
+With a manifest, the product name and manifest path identify the workspace.
+For command-line sources without a manifest, the app uses the product name
+and the resolved paths in each source category. With no source paths it uses
+the working directory. Reordering the same paths preserves the workspace.
+Older name-only briefs remain in the private context folder. To reuse one,
+review its ownership and pass the Markdown file to `--product-brief-file`
+or `--session-brief-file` during preparation.
+
 - **Product brief** covers business value, users, workflows and promises.
   **Session brief** covers the objective, project and build. The local generator
-  quotes whole passages from the configured sources, filed by the heading they
-  sit under, and leaves gaps open. It does not summarise. The product brief card
-  says so and offers **Write a summary** when a text model is selected.
+  selects whole sentences from the configured sources, budgeting space across
+  sections before adding more quotes. The local product draft targets at most
+  900 estimated tokens. **Write a summary** is available with a text model.
   Inspect and edit both, check source changes, load earlier versions or uncheck
   either brief. Token counts are estimates. Oversized edits require review.
 - **Save briefs** persists selected text. **Start** also saves the checked
@@ -314,22 +322,24 @@ and update earlier observations. Sending stills to this worker is opt-in.
 
 **Feedback capture** and **Quiet** are the defaults. Change the role or how
 much the interviewer speaks in your own words, such as “let's do a design
-review”, “just listen for a bit” or “you can talk again”. Ask for a reply any
-way you like. In Quiet any question can be answered, and the interviewer is
-told to leave questions you ask yourself alone. **Listen only** needs a request
-addressed to the interviewer, or **Ask**. English phrases are recognised at
-once. With a notes model selected, other wording and other languages are
-recognised a few seconds later. The controls work independently of speech.
+review”, “just listen for a bit” or “you can talk again”. Resuming restores
+the previous speaking frequency even after a role change. **Listen only**
+requires an explicit invitation or **Ask**. Clear English cues work immediately.
+A selected notes model can recognise other wording a few seconds later.
+Your newer settings always take priority over a delayed suggestion.
 
-A reply that was muted or cut short is never lost. It appears under the
-caption as **Reply muted** or **Reply interrupted** with a **Play** button
-(Alt + R, also in the mini panel). Only replies you actually hear enter the
-transcript. A permit that arrives after the interviewer started speaking plays
-the reply from its first word.
+**Play reply** or **Play again** (Alt + R, also in the mini panel) plays the
+latest buffered reply. The control expires after 45 seconds or when another
+reply replaces it. The browser reports playback progress. An interruption
+records only the timed caption fragments covered by that progress. Without
+usable timing, the transcript marks the wording unverified. A complete replay
+can supply the full wording later.
 
-Speech is grouped into thoughts before notes are extracted. A finished
-sentence is processed after about three seconds of silence, an unfinished one
-after about eleven, so a long pause mid-idea stays in one note.
+A finished sentence normally settles after about three seconds of silence.
+An unfinished one gets about eleven seconds. Resuming speech cancels the
+pending timeout on the first new transcript fragment. Separate parts of a
+thought can have different screen captures. The observer identifies which
+part supports each finding. Uncertain matches are left without an attachment.
 
 Click **Share screen** to select a tab, window or display. Only share surfaces
 you are authorised to send. **Mini panel** keeps controls over the product in

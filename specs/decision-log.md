@@ -30,3 +30,11 @@ Operator review found that the speaker depended on a short phrase list, the offl
 - Gemini cannot be given a line to say mid-session, so a clarification is shown on screen and kept under Questions.
 
 The choice of worker models, exact token thresholds and module names can change with evidence. Provider selection, operator edits and the separation between feedback and interviewer opinion must survive those changes.
+
+## 2026-12-21 — Verified corrections
+
+- An operator control change supersedes older speech decisions. Preserve the earlier speaking frequency across mode changes during Listen only. Keep explicit typed feedback even if its wording resembles a command.
+- Each buffered reply has a stable ID. A separate playback record tracks the duration of each attempt. An interruption with no reliable caption timing marks the wording unverified. Unheard words stay out of subsequent observer context.
+- Cancel the draft timer as soon as the user continues speaking. Keep up to four numbered speech parts with their own timestamps and optional stills. Attach a frame only to the matching part. A verbatim note covers the whole group.
+- Keep manifest-backed profile ownership stable. For direct CLI use, bind the workspace to its product and resolved sources. Leave earlier unscoped files in place for deliberate import.
+- Give each section a chance to contribute before adding more quotes. Include headings and separators in the local draft budget. Preserve literal identifiers and omit claims too long to quote intact.

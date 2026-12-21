@@ -38,7 +38,7 @@ SECTIONS = (
         "Commitments and boundaries",
         r"principle|commitment|promise|constraint|non.goals?|out of scope|in scope|scope|boundar|assumption",
     ),
-    ("Terms", r"glossary|vocabulary|terminology|definition"),
+    ("Terms", r"glossary|vocabulary|terminology|definition|^terms\b"),
 )
 SCOPE_ORDER = {"baseline": 0, "foundations": 1, "docs": 2}
 _METADATA = re.compile(
@@ -97,16 +97,14 @@ def passages(text: str, title: str):
 
 def summary(paragraph: str, limit: int = 300) -> str:
     """Whole sentences only. A clipped fragment misleads more than a missing line."""
-    clean = re.sub(r"\s+", " ", re.sub(r"[*_`]+", "", paragraph)).strip()
+    clean = re.sub(r"\s+", " ", paragraph).strip()
     if len(clean) < 12 or len(clean.split()) < 3 or "://" in clean[:12]:
         return ""
     taken = ""
     for sentence in re.split(r"(?<=[.!?])\s+", clean):
-        if taken and len(taken) + len(sentence) + 1 > limit:
+        if len(taken) + len(sentence) + bool(taken) > limit:
             break
         taken = (taken + " " + sentence).strip()
-    if len(taken) > limit:
-        taken = taken[:limit].rsplit(" ", 1)[0].rstrip(",;:") + "…"
     return taken
 
 
@@ -118,11 +116,16 @@ def local_product(index: ProductContextIndex) -> tuple[str, dict[str, list[str]]
         for heading, paragraph, line in passages(doc.text, doc.title):
             body = summary(paragraph)
             if body:
-                candidates.append((heading, body, f"{doc.display_path}:{line}", heading == doc.title))
+                candidates.append(
+                    (heading, body, f"{doc.display_path}:{line}", heading == doc.title)
+                )
             if len(candidates) >= 3000:
                 break
 
-    used, parts, refs = set(), [f"# {index.config.product}"], {}
+        if len(candidates) >= 3000:
+            break
+
+    used, choices = set(), {}
     for section, pattern in SECTIONS:
         # Trust where the author filed a passage. Keyword hits in body text are noise.
         matches = [c for c in candidates if re.search(pattern, c[0], re.I)]
@@ -135,7 +138,7 @@ def local_product(index: ProductContextIndex) -> tuple[str, dict[str, list[str]]
                     seen.add(document)
                     openings.append(c)
             matches = openings[:3] + matches or candidates[:2]
-        lines, per_document = [], {}
+        quotes, per_document = [], {}
         for _, body, source, _ in matches:
             document = source.rsplit(":", 1)[0]
             # Draw on several documents instead of quoting one at length.
@@ -143,15 +146,34 @@ def local_product(index: ProductContextIndex) -> tuple[str, dict[str, list[str]]
                 continue
             per_document[document] = per_document.get(document, 0) + 1
             used.add(body)
-            lines.append("- " + body)
-            refs.setdefault(section, []).append(source)
-            if len(lines) == 3:
+            quotes.append((body, source))
+            if len(quotes) == 3:
                 break
-        if lines:
-            parts.append("## " + section + "\n" + "\n".join(lines))
+        if quotes:
+            choices[section] = quotes
+
+    # Take one quote per section before spending the rest of the budget.
+    # Include headings, separators and multibyte text in the cost.
+    title = f"# {index.config.product}"
+    if tokens(title) > TARGET["product"] // 4:
+        title = "# Product overview"
+    remaining = min(MAX_CHARS["product"], 4 * TARGET["product"]) - len(title.encode())
+    sections, refs = {}, {}
+    for rank in range(3):
+        for section, quotes in choices.items():
+            if rank >= len(quotes):
+                continue
+            body, source = quotes[rank]
+            addition = (f"\n\n## {section}" if section not in sections else "") + "\n- " + body
+            cost = len(addition.encode())
+            if cost > remaining:
+                continue
+            remaining -= cost
+            sections[section] = sections.get(section, "") + addition
+            refs.setdefault(section, []).append(source)
     if not refs:
-        parts.append("General walkthrough. Product details have not been supplied.")
-    return "\n\n".join(parts), refs
+        title += "\n\nGeneral walkthrough. Product details have not been supplied."
+    return title + "".join(sections.values()), refs
 
 
 def local_session(config: ContextConfig, objective: str, build: str) -> str:
@@ -327,7 +349,7 @@ class Profiles:
             d for d in index.documents.values() if d.scope in BRIEF_SCOPES and not d.archived
         ]
         self.instructions = PROMPT.read_text(encoding="utf-8")
-        self.recipe = digest(["local-v2", self.instructions])
+        self.recipe = digest(["local-v3", self.instructions])
         self.documents = {d.doc_id: digest(d.text) for d in self.product_docs}
         product, refs = local_product(index)
         p = Brief(

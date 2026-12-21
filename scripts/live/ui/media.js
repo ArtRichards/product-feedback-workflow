@@ -67,18 +67,17 @@ export class Media {
       if (data.kind === "pcm") this.send(data.pcm);
       if (data.kind === "level") document.querySelector("#meter").value = Math.min(1, data.rms * 6);
       if (data.kind === "muted") this.held("muted");
-      if (data.kind === "playback") {
-        this.send({
-          type: "playback",
-          active: data.active,
-          interrupted: data.interrupted,
-          held: data.held,
-          id: data.id,
-        });
-        if (data.interrupted) {
-          this.flush();
-          this.held("interrupted");
+      if (["playback", "reply", "progress", "replay_unavailable"].includes(data.kind)) {
+        const { kind, ...event } = data;
+        if (kind === "reply" && data.active) {
+          this.replyId = data.reply_id;
+          this.held("new");
         }
+        this.send({ type: kind, ...event });
+      }
+      if (data.kind === "replay_unavailable") this.notify("That reply has expired.");
+      if (data.kind === "playback") {
+        if (data.interrupted) this.held("interrupted");
         this.sync(data.active);
       }
     };
@@ -141,9 +140,9 @@ export class Media {
     this.send({ type: "disconnected" });
     this.sync(false);
   }
-  permit(id, held, replay) {
+  permit(id, held, replay, replyId) {
     this.gateID = id;
-    this.gate?.port.postMessage({ kind: replay ? "replay" : "permission", id, held });
+    this.gate?.port.postMessage({ kind: replay ? "replay" : "permission", id, held, replyId });
   }
   interrupt(id) {
     this.gateID = id;
@@ -250,6 +249,7 @@ export class Media {
   }
   stopCapture() {
     this.generation++;
+    this.replyId = null;
     this.active = false;
     this.muted = false;
     stop(this.mic);

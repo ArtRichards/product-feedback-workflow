@@ -22,8 +22,8 @@ The live model answered a document question without issuing a delegation. The ap
 Offline replay and Chromium with synthetic media cover held playback, late permits, replay, grouped thoughts and the wider phrase handling. None of it has run against a live provider.
 
 - **Item** — In a live call, confirm that a late permit plays the whole answer, that a cough or speaker leakage does not cut a reply, and that Quiet stays silent after think-aloud questions such as “where did my filters go?”.
-- **Source** — The interruption detector uses a fixed level with a 90 ms hold and a higher level during playback. Think-aloud restraint depends on the live model's instructions.
-- **Risk** — Laptop speakers without echo cancellation may interrupt replies. A model that answers rhetorical questions will be audible in Quiet. Use Listen only for a strict guarantee.
+- **Source** — The interruption detector uses a fixed level with a 90 ms hold and a higher level during playback. Ambiguous invitations may need the observer to interpret them.
+- **Risk** — Laptop speakers without echo cancellation may interrupt replies. Use Listen only when the speaker wants to explicitly invite replies.
 - **Owner** — Integration maintainer.
 - **Status** — Open.
 

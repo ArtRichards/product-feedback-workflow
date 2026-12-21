@@ -384,11 +384,20 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
                 await sideband.events.put(
                     {"type": "session.input_transcript.delta", "delta": "my selection."}
                 )
-                await p.wait_for_timeout(1600)
+                await p.wait_for_selector("text=V001")
+                notes = self.app.session.store.notes
+                self.assertEqual(len(notes), 1)
+                self.assertEqual(
+                    notes["V001"].spoken_feedback, "The list is missing... my selection."
+                )
             self.assertLess(await p.evaluate("Math.max(0,...played)"), 0.005)
             await p.evaluate("voice.gain.value=0")
             # End the minute-long synthetic reply so later steps start a new one.
-            await p.wait_for_timeout(1000 if os.getenv("LIVE_LONG") else 350)
+            await p.wait_for_timeout(1000)
+            # The operator's actual voice disqualifies a previous muted reply.
+            await p.evaluate("micGain.gain.value=.5")
+            await p.wait_for_timeout(180)
+            await p.evaluate("micGain.gain.value=0")
             await sideband.events.put(
                 {"type": "session.input_transcript.delta", "delta": "What do you think?"}
             )
@@ -396,7 +405,12 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
             await p.evaluate("voice.gain.value=.4")
             await self.wait_for("Math.max(...played)>.02")
             await sideband.events.put(
-                {"type": "session.output_transcript.delta", "delta": "I would keep it."}
+                {
+                    "type": "session.output_transcript.delta",
+                    "delta": "I would keep it.",
+                    "start_ms": 1000,
+                    "end_ms": 1080,
+                }
             )
             await p.wait_for_timeout(100)
             await p.evaluate("micGain.gain.value=.55")
@@ -405,12 +419,25 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
             await p.evaluate("micGain.gain.value=0;voice.gain.value=0")
             await p.click("#listen")
             await self.wait_for("document.querySelector('#frequency').value==='listen'")
-            await p.wait_for_timeout(350)
+            await p.wait_for_timeout(1000)
             await p.evaluate("played.length=0;voice.gain.value=.55")
             await sideband.events.put(
-                {"type": "session.output_transcript.delta", "delta": "Filler speech."}
+                {
+                    "type": "session.output_transcript.delta",
+                    "delta": "Filler speech.",
+                    "start_ms": 2000,
+                    "end_ms": 2140,
+                }
             )
-            await p.wait_for_timeout(450)
+            await sideband.events.put(
+                {
+                    "type": "session.output_transcript.delta",
+                    "delta": " Only audible on the second replay.",
+                    "start_ms": 2140,
+                    "end_ms": 3370,
+                }
+            )
+            await p.wait_for_timeout(1700)
             self.assertLess(await p.evaluate("Math.max(0,...played)"), 0.005)
             # A muted reply stays on screen and the operator can choose to hear it.
             await p.wait_for_selector("#muted:visible")
@@ -422,8 +449,21 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
             await p.click("#replay")
             await self.wait_for("Math.max(0,...played)>.02")
             await p.wait_for_selector("#muted", state="hidden")
+            await p.wait_for_timeout(220)
+            await p.evaluate("micGain.gain.value=.55")
+            await p.wait_for_selector("#muted:visible")
+            await p.evaluate("micGain.gain.value=0")
             await p.wait_for_selector("text=Listening")
-            await p.wait_for_timeout(1200)
+            store = self.app.session.store
+            self.assertNotIn("Only audible", store.transcript_path.read_text())
+            self.assertNotIn("Only audible", store.events_path.read_text())
+            await p.wait_for_timeout(300)
+            await p.evaluate("played.length=0")
+            await p.click("#replay")
+            await self.wait_for("Math.max(0,...played)>.02")
+            await p.wait_for_selector("text=Listening")
+            self.assertIn("Only audible on the second replay.", store.transcript_path.read_text())
+            await p.wait_for_timeout(600)
             await p.evaluate("played.length=0;voice.gain.value=.55")
             await sideband.events.put(
                 {"type": "session.output_transcript.delta", "delta": "Second remark."}
@@ -458,6 +498,7 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
             text = (folder / "live-transcript.md").read_text()
             self.assertIn("I would keep it.", text)
             self.assertIn("Filler speech.", text)
+            self.assertEqual(text.count("Only audible on the second replay."), 1)
             self.assertIn("Late but whole.", text)
             self.assertNotIn("Second remark.", text)
 

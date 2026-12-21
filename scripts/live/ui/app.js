@@ -20,7 +20,6 @@ import { setActivity, addStill, addTranscript } from "./activity.js";
 let call,
   live = false,
   speaking = false,
-  lastFrequency = "quiet",
   askTimer,
   startTime = 0;
 const media = new Media(send, notify, sync, held);
@@ -43,11 +42,11 @@ async function eventReceived(msg) {
       updateCall(msg);
       break;
     case "permission":
-      media.permit(msg.id, msg.held, msg.reason === "replay");
+      media.permit(msg.id, msg.held, msg.reason === "replay", msg.reply_id);
       if (msg.reason === "ask") armAsk();
       break;
     case "muted":
-      held("muted", msg.text);
+      if (msg.reply_id != null && msg.reply_id === media.replyId) held("muted", msg.text);
       break;
     case "hint":
       notify(msg.message);
@@ -224,10 +223,12 @@ function sync(active) {
   rename("mic", media.muted ? "Unmute" : "Mute", "mic");
   syncMini();
 }
-// A reply that was muted or cut short stays available. Nothing is lost to a missed cue.
-let heldTimer;
+// The Play button always refers to the same buffer as its caption.
+let heldTimer, heldId;
 function held(kind, text) {
   if (!live || call?.status !== "connected") return;
+  if (kind === "new") return clearHeld();
+  heldId = media.replyId;
   if (text) $("muted").dataset.text = text;
   const words = $("muted").dataset.text;
   $("mutedText").textContent =
@@ -240,13 +241,14 @@ function held(kind, text) {
 }
 function clearHeld() {
   clearTimeout(heldTimer);
+  heldId = null;
   $("muted").hidden = $("replay").hidden = true;
   delete $("muted").dataset.text;
   syncMini();
 }
 $("replay").onclick = () => {
+  if (heldId != null) send({ type: "replay", reply_id: heldId });
   clearHeld();
-  send({ type: "replay" });
 };
 function armAsk() {
   clearTimeout(askTimer);
@@ -266,11 +268,7 @@ $("ask").onclick = () => {
 };
 $("listen").onclick = () => {
   const select = $("frequency");
-  if (select.value === "listen") select.value = lastFrequency;
-  else {
-    lastFrequency = select.value;
-    select.value = "listen";
-  }
+  select.value = select.value === "listen" ? call.resume_frequency : "listen";
   select.onchange();
 };
 $("mic").onclick = () => media.mute();
@@ -382,11 +380,7 @@ $("mini").onclick = () =>
     counts.id = "counts";
     top.append(status, timer);
     doc.body.append(top, counts);
-    for (const ids of [
-      ["mic", "still", "finish"],
-      ["ask", "listen", "pause", "retry"],
-      ["replay"],
-    ]) {
+    for (const ids of [["mic", "still", "finish"], ["ask", "listen", "pause", "retry"], ["replay"]]) {
       const bar = el("div", "", "bar");
       for (const id of ids) {
         const button = btn($(id).textContent, () => $(id).click());

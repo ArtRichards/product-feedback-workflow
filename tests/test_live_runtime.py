@@ -20,6 +20,7 @@ from live.config import Settings
 from live.gemini import GeminiLive
 from live.openai_live import OpenAILive
 from live.policy import Policy, command, invited, split_command
+from live.recording import Frame
 from live.workers import ProviderError, TextModel
 from live_context import ContextConfig, ProductContextIndex
 from live_session import LiveInterviewBridge, parse_args
@@ -88,6 +89,25 @@ class SpeakingTests(unittest.TestCase):
             "Stop the timer when I leave.",
         ):
             self.assertIsNone(command(phrase), phrase)
+
+    def test_ordinary_product_language_is_neither_a_command_nor_a_request(self):
+        for phrase in (
+            "I need your email field to accept a plus sign.",
+            "The form never saves your feedback.",
+            "The survey never shows any questions.",
+            "A team member can't submit any feedback.",
+            "The tooltip says “Do you want to delete this?”",
+            "The tooltip says Do you want to delete this?",
+            "I want to go back to design.",
+            "Where did my filters go?",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertFalse(invited(phrase, strict=True))
+                self.assertFalse(invited(phrase))
+                self.assertEqual(split_command(phrase), (None, phrase))
+        self.assertFalse(invited("Can you stop talking?", strict=True))
+        self.assertFalse(invited("Can you make this button easier to find?", strict=True))
+        self.assertFalse(invited("Can you", strict=True))
 
     def test_interviewer_key_override_and_suffix_guard(self):
         env = {"OPENAI_API_KEY": "test-user-key-aaaa", "OPENAI_INTERVIEW_KEY_SUFFIX": "bbbb"}
@@ -222,8 +242,9 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.live.fragment("User", "think?")
         self.assertTrue(self.live.policy.open)
         await self.live.playback(True)
-        await self.live.fragment("Interviewer", "Try a ")
-        await self.live.fragment("Interviewer", "clearer label.")
+        await self.live.fragment("Interviewer", "Try a ", start_ms=1000, end_ms=1210)
+        await self.live.fragment("Interviewer", "clearer label.", start_ms=1210, end_ms=1610)
+        await self.live.handle({"type": "progress", "id": self.live.permit_id, "played_ms": 640})
         await self.settle()
         await self.live.fragment("User", "I meant the cancel label.")
         await self.settle()
@@ -237,13 +258,121 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Try a clearer label. [interrupted]", tr)
         self.assertIn("What do you think?", tr)
 
+    async def test_interrupted_held_reply_commits_only_played_words_then_replays_whole(self):
+        adapter = OpenAILive(self.live)
+        await self.live.handle({"type": "reply", "reply_id": 7, "active": True})
+        for start, end, chunk in [
+            (1200, 1400, "First."),
+            (1400, 3200, " Second."),
+            (3200, 4200, " Third."),
+        ]:
+            await adapter.event(
+                {
+                    "type": "session.output_transcript.delta",
+                    "delta": chunk,
+                    "start_ms": start,
+                    "end_ms": end,
+                }
+            )
+        await self.live.handle({"type": "reply", "reply_id": 7, "active": False})
+        await self.live.handle({"type": "replay", "reply_id": 7})
+        permit = self.live.permit_id
+        await self.live.handle(
+            {"type": "playback", "active": True, "held": True, "reply_id": 7, "id": permit}
+        )
+        await self.live.handle(
+            {
+                "type": "playback",
+                "active": False,
+                "interrupted": True,
+                "reply_id": 7,
+                "id": permit,
+                "played_ms": 288,
+            }
+        )
+        self.assertIn("First.", self.store.transcript[-1].text)
+        self.assertNotIn("Second", self.store.transcript_path.read_text())
+        self.assertNotIn("Third", self.store.events_path.read_text())
+        self.assertEqual(self.live.last_played, "First.")
+        await self.live.handle({"type": "replay", "reply_id": 7})
+        permit = self.live.permit_id
+        await self.live.handle(
+            {"type": "playback", "active": True, "held": True, "reply_id": 7, "id": permit}
+        )
+        await self.live.handle(
+            {
+                "type": "playback",
+                "active": False,
+                "id": permit,
+                "reply_id": 7,
+                "played_ms": 3000,
+                "complete": True,
+            }
+        )
+        self.assertEqual(self.live.last_played, "First. Second. Third.")
+        self.assertEqual(self.store.transcript_path.read_text().count("Third."), 1)
+        ends = [
+            event["payload"]
+            for event in map(json.loads, self.store.events_path.read_text().splitlines())
+            if event["event_type"] == "playback" and not event["payload"]["playing"]
+        ]
+        self.assertEqual([e["played_ms"] for e in ends], [288, 3000])
+        self.assertEqual(ends[0]["reply_id"], ends[1]["reply_id"])
+        self.assertNotEqual(ends[0]["id"], ends[1]["id"])
+
+    async def test_interrupted_untimed_reply_is_marked_uncertain_until_completed(self):
+        await self.live.fragment("Interviewer", "Only record on complete replay.")
+        await self.live.replay()
+        await self.live.playback(True, held=True)
+        await self.live.playback(False, interrupted=True)
+        self.assertNotIn("Only record", self.store.transcript_path.read_text())
+        self.assertIn("interrupted", self.store.transcript_path.read_text())
+        self.assertFalse(self.live.last_played)
+        await self.live.replay()
+        await self.live.playback(True, held=True)
+        await self.live.playback(False)
+        self.assertEqual(self.live.last_played, "Only record on complete replay.")
+
+    async def test_expired_reply_cannot_replay_or_authorise_the_next_one(self):
+        await self.live.handle({"type": "reply", "reply_id": 1, "active": True})
+        await self.live.fragment("Interviewer", "Old reply.")
+        await self.live.handle({"type": "reply", "reply_id": 1, "active": False})
+        await self.live.handle({"type": "reply", "reply_id": 2, "active": True})
+        await self.live.handle({"type": "replay", "reply_id": 1})
+        self.assertFalse(self.live.policy.open)
+        await self.live.fragment("Interviewer", "Next reply.")
+        await self.live.handle({"type": "replay", "reply_id": 2})
+        await self.live.handle(
+            {
+                "type": "playback",
+                "active": True,
+                "held": True,
+                "id": self.live.permit_id,
+                "reply_id": 2,
+            }
+        )
+        await self.live.handle(
+            {
+                "type": "playback",
+                "active": False,
+                "complete": True,
+                "id": self.live.permit_id,
+                "reply_id": 2,
+                "played_ms": 550,
+            }
+        )
+        self.assertEqual(self.live.last_played, "Next reply.")
+
     async def test_muted_reply_is_shown_and_recorded_only_when_heard(self):
         await self.live.fragment("User", "The export button is hidden.")
         await self.settle()
         await self.live.fragment("Interviewer", "Maybe move it ")
         await self.live.fragment("Interviewer", "to the toolbar.")
         self.assertFalse(self.live.policy.open)
-        self.assertEqual(self.messages()[-1], {"type": "muted", "text": "Maybe move it to the toolbar."})
+        self.assertEqual(
+            self.messages()[-1],
+            {"type": "muted", "text": "Maybe move it to the toolbar.", "reply_id": None},
+        )
         self.assertNotIn("toolbar", self.store.transcript_path.read_text())
         self.assertEqual(self.store.events_path.read_text().count('"suppressed"'), 1)
         await self.live.handle({"type": "replay"})
@@ -267,6 +396,74 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.live.fragment("User", "Next, the sidebar.")
         self.assertFalse(self.live.policy.open)
 
+    async def test_late_observer_cannot_override_newer_ui_or_reopen_the_gate(self):
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def late(*args, **kwargs):
+            started.set()
+            await release.wait()
+            return {
+                "frequency": "proactive",
+                "mode": "design",
+                "addressed": True,
+                "observations": [{"title": "Missing selection"}],
+            }
+
+        self.model.json.side_effect = late
+        await self.live.fragment("User", "My selection is missing.")
+        await self.live.flush_speech()
+        self.live.recorder.flush()
+        await asyncio.wait_for(started.wait(), 2)
+        await self.live.handle({"type": "policy", "frequency": "listen", "mode": "discovery"})
+        release.set()
+        await self.settle()
+        self.assertEqual(self.live.policy.settings(), {"frequency": "listen", "mode": "discovery"})
+        self.assertFalse(self.live.policy.open)
+        self.assertNotIn("permission", [msg["type"] for msg in self.messages()])
+        self.assertEqual(self.store.notes["V001"].title, "Missing selection")
+
+    async def test_ui_choice_during_unsettled_speech_takes_precedence(self):
+        self.model.json.return_value = {"addressed": True, "observations": []}
+        await self.live.fragment("User", "A second opinion would be helpful.")
+        await self.live.handle({"type": "policy", "frequency": "listen"})
+        await self.settle()
+        self.assertFalse(self.live.policy.open)
+        await self.live.fragment("User", "Switch to proactive.")
+        await self.live.handle({"type": "policy", "frequency": "quiet"})
+        await self.settle()
+        self.assertEqual(self.live.policy.frequency, "quiet")
+
+    async def test_mode_change_in_listen_only_keeps_the_prior_frequency(self):
+        await self.live.settings(frequency="conversational")
+        for text in ("Just listen for a bit.", "Let's do a design review.", "You can talk again."):
+            await self.live.fragment("User", text)
+            await self.settle()
+        self.assertEqual(
+            self.live.policy.settings(), {"mode": "design", "frequency": "conversational"}
+        )
+
+    async def test_local_product_feedback_is_never_lost_to_invitation_detection(self):
+        self.live.worker = None
+        await self.live.settings(frequency="listen")
+        phrases = [
+            "The survey never shows any questions.",
+            "I need your email field to accept a plus sign.",
+            "The form never saves your feedback.",
+            "Can you make this button easier to find?",
+            "The tooltip says “Do you want to delete this?”",
+            "I want to go back to design.",
+        ]
+        for text in phrases:
+            await self.live.fragment("User", text)
+            await self.settle()
+        self.assertEqual([n.spoken_feedback for n in self.store.notes.values()], phrases)
+        self.assertNotIn("permission", [m["type"] for m in self.messages()])
+        self.assertEqual(self.live.policy.mode, "feedback")
+        self.live.protocol = "local"
+        await self.live.handle({"type": "rehearse", "text": "Any questions?"})
+        await self.settle()
+        self.assertEqual(self.store.notes["V007"].spoken_feedback, "Any questions?")
+
     async def test_observer_confirms_a_missed_invitation_and_command(self):
         self.model.json.return_value = {"observations": [], "addressed": True}
         await self.live.fragment("User", "Honestly I could use a second pair of eyes on this one.")
@@ -282,7 +479,9 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.live.handle({"type": "playback", "active": False, "id": permit["id"]})
         self.assertIn("The label is ambiguous.", self.store.transcript_path.read_text())
         self.model.json.return_value = {"observations": [], "mode": "design", "frequency": "listen"}
-        await self.live.fragment("User", "For this part treat it as a critique and hold everything.")
+        await self.live.fragment(
+            "User", "For this part treat it as a critique and hold everything."
+        )
         await self.settle()
         self.assertEqual(self.live.policy.settings(), {"mode": "design", "frequency": "listen"})
         self.model.json.return_value = {"observations": [], "frequency": "resume"}
@@ -310,6 +509,101 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.live.pause()
         self.assertEqual(self.store.notes["V002"].spoken_feedback, "Also the date is gone.")
 
+    async def test_continuation_cancels_deadline_before_the_second_segment_settles(self):
+        self.live.recorder.delays = (0.05, 0.15)
+        await self.live.fragment("User", "The list is missing...")
+        await self.live.flush_speech()
+        await asyncio.sleep(0.06)
+        await self.live.fragment("User", "my")
+        # Pass the original deadline while the next phrase is still in flight.
+        await asyncio.sleep(0.12)
+        self.model.json.assert_not_called()
+        await self.live.fragment("User", " selection.")
+        await self.settle()
+        self.model.json.assert_awaited_once()
+        self.assertEqual(
+            self.model.json.await_args.args[1]["latest_user_speech"],
+            "The list is missing... my selection.",
+        )
+
+    async def test_two_views_in_one_thought_keep_their_own_evidence(self):
+        self.live.recorder.delays = (2, 10)
+        frames = [Frame(b"first-page", "00:00:01"), Frame(b"next-page", "00:00:04")]
+        self.live.recorder.frame = AsyncMock(side_effect=frames)
+        self.model.json.return_value = {
+            "observations": [
+                {"title": "Missing logo", "source_part": 2},
+                {"title": "Missing header", "source_part": 1},
+                {"title": "Ambiguous", "source_part": None},
+            ]
+        }
+        await self.live.fragment("User", "The header is missing from the list.")
+        await self.live.flush_speech()
+        self.store.started_monotonic -= 3
+        await self.live.fragment("User", "The invoice has no logo.")
+        await self.settle()
+        self.assertEqual(self.live.recorder.frame.await_count, 2)
+        self.model.json.assert_awaited_once()
+        self.assertIsNone(self.model.json.await_args.args[2])
+        for nid, expected, timestamp in (
+            ("V001", b"next-page", "00:00:03"),
+            ("V002", b"first-page", "00:00:00"),
+        ):
+            note = self.store.notes[nid]
+            self.assertEqual(note.session_time, timestamp)
+            self.assertEqual(len(note.stills), 1)
+            self.assertEqual(self.store.resolve_frame_path(note.stills[0]).read_bytes(), expected)
+        self.assertEqual(self.store.notes["V003"].stills, [])
+
+    async def test_explicitly_unmatched_note_does_not_claim_a_still(self):
+        self.live.recorder.send_stills = True
+        self.live.recorder.frame = AsyncMock(return_value=Frame(b"unrelated", "00:00:02"))
+        self.model.json.return_value = {
+            "observations": [
+                {"title": "Earlier screen", "source_part": None, "observed_evidence": "Unverified"}
+            ]
+        }
+        await self.live.fragment("User", "The problem happened on a different screen.")
+        await self.settle()
+        self.assertEqual(self.store.notes["V001"].stills, [])
+        self.assertFalse(self.store.notes["V001"].observed_evidence)
+
+    async def test_text_provider_uses_original_screen_numbers_and_never_renumbers_gaps(self):
+        worker = TextModel("openai", "fake", "dummy")
+        raw = {"output": [{"type": "message", "content": [{"type": "output_text", "text": "{}"}]}]}
+        with patch("live.workers.openai_post", new=AsyncMock(return_value=raw)) as post:
+            await worker.json("Observer", {}, {1: b"one", 3: b"three"}, schema="observation")
+        content = post.await_args.args[2]["input"][0]["content"]
+        self.assertEqual(
+            [item["text"] for item in content[1::2]],
+            ["Screen for speech part 1", "Screen for speech part 3"],
+        )
+        self.assertEqual(
+            [base64.b64decode(item["image_url"].split(",")[1]) for item in content[2::2]],
+            [b"one", b"three"],
+        )
+
+    async def test_missing_frame_does_not_shift_image_numbers(self):
+        self.live.recorder.delays = (2, 10)
+        self.live.recorder.send_stills = True
+        self.live.recorder.frame = AsyncMock(side_effect=[None, Frame(b"second", "00:00:04")])
+        self.model.json.return_value = {
+            "observations": [
+                {"title": "No frame", "source_part": 1, "observed_evidence": "Not verified"},
+                {"title": "Second view", "source_part": 2, "observed_evidence": "Logo"},
+                {"title": "No such view", "source_part": 9, "observed_evidence": "Invented"},
+            ]
+        }
+        await self.live.fragment("User", "The header is missing.")
+        await self.live.flush_speech()
+        await self.live.fragment("User", "I can see the logo.")
+        await self.settle()
+        self.assertEqual(self.model.json.await_args.args[2], {2: b"second"})
+        self.assertEqual(self.store.notes["V002"].observed_evidence, "Logo")
+        for nid in ("V001", "V003"):
+            self.assertFalse(self.store.notes[nid].stills)
+            self.assertFalse(self.store.notes[nid].observed_evidence)
+
     async def test_embedded_command_switches_and_keeps_the_feedback(self):
         self.live.worker = None
         await self.live.fragment("User", "The header is wrong. Let's switch to design review.")
@@ -317,7 +611,9 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.live.fragment("User", "What do you think?")
         await self.settle()
         self.assertEqual(self.live.policy.mode, "design")
-        self.assertEqual([n.spoken_feedback for n in self.store.notes.values()], ["The header is wrong."])
+        self.assertEqual(
+            [n.spoken_feedback for n in self.store.notes.values()], ["The header is wrong."]
+        )
 
     async def test_mode_switches_do_not_create_feedback(self):
         for phrase in ("Switch into design review.", "Just listen for a while."):

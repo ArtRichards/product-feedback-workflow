@@ -18,7 +18,16 @@ from .config import select_protocol
 from .files import write_json
 from .gemini import GeminiLive
 from .openai_live import OpenAILive
-from .policy import FREQUENCIES, MODES, Policy, cancelled, invited, research_scope, split_command
+from .playback import Playback, Reply
+from .policy import (
+    FREQUENCIES,
+    MODES,
+    Policy,
+    cancelled,
+    invited,
+    research_scope,
+    split_command,
+)
 from .recording import Recorder, Segment
 from .workers import ProviderError, TextModel, research
 
@@ -76,15 +85,13 @@ class LiveInterviewBridge:
         self.last_flush = 0.0
         self.last_grant = 0.0
         self.resume_frequency = "quiet"
-        self.muted_text = ""
-        self.held_text = ""
+        self.policy_revision = 0
+        self.segment_policy_revision = 0
+        self.reply = Reply()
+        self.playout: Playback | None = None
+        self.held_candidate: Reply | None = None
         self.last_user = ""
         self.last_played = ""
-        self.playing = False
-        self.playback_id = ""
-        self.output_text = ""
-        self.output_at = 0
-        self.playback_at = 0
         self.permit_id = 0
         self.debounce = None
         self.recorder = Recorder(self, send_stills)
@@ -153,6 +160,7 @@ class LiveInterviewBridge:
                 "memory": self.recorder.memory(),
                 "research": self.retrievals[-16:],
                 "settings": self.policy.settings(),
+                "resume_frequency": self.resume_frequency,
                 "status": self.status,
                 "selected": self.selected,
                 "protocol": self.protocol,
@@ -162,6 +170,8 @@ class LiveInterviewBridge:
     async def connect(self, offer=""):
         if self.ending or self.paused or self.live_task:
             return
+        self.reply = Reply()
+        self.held_candidate = None
         self.connection += 1
         self.status = "connecting"
         await self.refresh()
@@ -212,6 +222,7 @@ class LiveInterviewBridge:
             return
         self.status = "disconnected"
         await self.flush_speech()
+        self.recorder.flush()
         await self.interrupt()
         self.revision += 1
         self.recorder.invalidate()
@@ -225,7 +236,7 @@ class LiveInterviewBridge:
         await self.playback(False, interrupted=True)
         self.policy.revoke()
         self.permit_id += 1
-        self.output_text = ""
+        self.held_candidate = None
         await self.send_json({"type": "interrupt", "id": self.permit_id})
 
     async def grant(self, reason, held=False):
@@ -237,11 +248,15 @@ class LiveInterviewBridge:
         self.policy.grant(reason)
         self.permit_id += 1
         self.last_grant = time.monotonic()
-        # Words already generated count only if the browser then plays that audio.
-        self.held_text = self.output_text if held else ""
-        self.output_text = ""
+        self.held_candidate = self.reply if held and self.reply.chunks else None
         await self.send_json(
-            {"type": "permission", "reason": reason, "id": self.permit_id, "held": held}
+            {
+                "type": "permission",
+                "reason": reason,
+                "id": self.permit_id,
+                "held": held,
+                "reply_id": self.reply.buffer_id if reason == "replay" else None,
+            }
         )
 
     async def release(self, started):
@@ -257,61 +272,108 @@ class LiveInterviewBridge:
             return
         await self.grant("question", held=True)
 
-    async def replay(self):
+    @property
+    def playing(self):
+        return self.playout is not None
+
+    def audio_boundary(self, buffer_id: int, active: bool):
+        # The provider caption channel and the browser media track are independent.
+        # An early caption may already be waiting for this buffer.
+        if active:
+            if self.reply.buffer_id is not None and self.reply.buffer_id != buffer_id:
+                self.reply = Reply()
+            self.reply.buffer_id = buffer_id
+        elif self.reply.buffer_id == buffer_id:
+            self.reply.ended = True
+
+    async def show_held(self):
+        if self.reply.chunks and not self.policy.open and not self.playing:
+            await self.send_json(
+                {"type": "muted", "text": self.reply.text[-400:], "reply_id": self.reply.buffer_id}
+            )
+
+    async def replay(self, buffer_id=None):
         if self.paused or self.ending or self.playing or self.status != "connected":
             return
+        if buffer_id != self.reply.buffer_id or (buffer_id is None and not self.reply.chunks):
+            await self.send_json({"type": "hint", "message": "That reply has expired."})
+            return
         await self.grant("replay", held=True)
-        self.held_text = self.muted_text
 
-    async def playback(self, playing: bool, interrupted=False, held=False):
+    async def playback(
+        self,
+        playing: bool,
+        interrupted=False,
+        held=False,
+        *,
+        buffer_id=None,
+        played_ms=0,
+        complete=True,
+        from_start=True,
+    ):
         if playing == self.playing:
             return
         if playing:
             if not self.policy.open or self.paused or self.ending:
                 return
-            self.playback_id = uuid.uuid4().hex[:12]
-            self.playback_at = time.monotonic()
-            if held:
-                self.output_text = self.held_text + self.output_text
-            elif self.playback_at - self.output_at > 0.8:
-                self.output_text = ""
-            self.held_text = self.muted_text = ""
-        else:
-            if self.output_text.strip():
-                text = self.output_text.strip()
-                self.last_played = text
-                turn = self.store.append_transcript(
-                    "Interviewer",
-                    text + (" [interrupted]" if interrupted else ""),
-                    segment=self.playback_id,
-                    source_time=format_hhmmss(self.playback_at - self.store.started_monotonic),
-                )
-                await self.send_json(
-                    {
-                        "type": "transcript",
-                        "speaker": "Interviewer",
-                        "text": turn.text,
-                        "time": turn.session_time,
-                    }
-                )
-            self.output_text = ""
-            self.policy.revoke()
-        self.playing = playing
-        self.store.record_event(
-            "playback", {"playing": playing, "id": self.playback_id, "interrupted": interrupted}
-        )
+            if buffer_id != self.reply.buffer_id:
+                return
+            if not held and self.reply is self.held_candidate and buffer_id is None:
+                self.reply = Reply()
+            self.held_candidate = None
+            self.playout = Playback(
+                self.reply, self.policy.invitation == "replay", from_start=from_start
+            )
+            self.store.record_event("playback", self.playout.event(playing=True))
+            return
+
+        attempt = self.playout
+        if buffer_id is not None and attempt.reply.buffer_id != buffer_id:
+            return
+        self.playout = None
+        self.policy.revoke()
+        attempt.progress(played_ms, from_start)
+        partial = interrupted or not complete or not attempt.from_start
+        self.store.record_event("playback", attempt.event(playing=False, interrupted=partial))
+        # A partial transcript must never become evidence of unheard words.
+        text = attempt.reply.heard(attempt.played_ms, not partial) if attempt.from_start else ""
+        self.last_played = text
+        if partial:
+            text = (
+                (text + " [interrupted]").strip() if text else "[interrupted, wording unverified]"
+            )
+        if text:
+            turn = self.store.append_transcript(
+                "Interviewer",
+                text,
+                segment=attempt.id,
+                source_time=format_hhmmss(attempt.started - self.store.started_monotonic),
+            )
+            await self.send_json(
+                {
+                    "type": "transcript",
+                    "speaker": "Interviewer",
+                    "text": turn.text,
+                    "time": turn.session_time,
+                }
+            )
 
     async def settings(self, mode=None, frequency=None):
         previous = self.policy
         if frequency == "resume":
             frequency = self.resume_frequency if previous.frequency == "listen" else None
         policy = Policy(mode or previous.mode, frequency or previous.frequency)
+        # Invalidate old control decisions before yielding to background tasks.
+        # Notes from those tasks are still useful and should finish saving.
+        self.policy_revision += 1
         if previous.settings() == policy.settings():
+            if policy.frequency == "listen":
+                await self.interrupt()
             return
-        if policy.frequency == "listen":
+        if policy.frequency == "listen" and previous.frequency != "listen":
             self.resume_frequency = previous.frequency
-        await self.interrupt()
         self.policy = policy
+        await self.interrupt()
         self.save_settings()
         self.store.record_event("policy", policy.settings())
         await self.refresh()
@@ -320,30 +382,37 @@ class LiveInterviewBridge:
         elif isinstance(self.provider, GeminiLive):
             await self.send_json({"type": "reconfigure"})
 
-    async def fragment(self, speaker, text, *, segment="", at=None):
+    async def fragment(self, speaker, text, *, segment="", at=None, start_ms=None, end_ms=None):
         if self.paused or self.ending or not text:
             return
         now = time.monotonic()
         if speaker == "Interviewer":
-            # Keep the words of the current reply even while it is muted. They reach
-            # the transcript only if the operator actually hears them.
-            if not self.playing and now - self.output_at > 1.5:
-                self.output_text = ""
-            self.output_text += text
-            self.output_at = now
+            if self.reply.ended or (
+                not self.playing
+                and self.reply.buffer_id is None
+                and now - self.reply.last_delta > 1.5
+            ):
+                self.reply = Reply()
+            self.reply.append(text, start_ms, end_ms)
             if not self.playing and not self.policy.open:
-                if self.output_text == text:
+                if len(self.reply.chunks) == 1:
                     self.store.record_event("suppressed", {"connection": self.connection})
-                self.muted_text = self.output_text.strip()
-                await self.send_json({"type": "muted", "text": self.muted_text[-400:]})
+                await self.show_held()
             return
         if self.pending and (
             (segment and self.segment_id != segment)
             or now - self.last_fragment > 1.25
             or len(self.pending) > 4000
+            or (
+                self.sharing
+                and now - self.segment_at > 5
+                and self.pending.rstrip().endswith((".", "!", "?"))
+            )
         ):
             await self.flush_speech()
         if not self.pending:
+            if not text.strip():
+                return
             # Speaking over a reply ends it. Carrying on straight after a question
             # ("...I'm leaning towards the dropdown") keeps the invitation.
             if self.playing or (
@@ -351,15 +420,21 @@ class LiveInterviewBridge:
             ):
                 await self.interrupt()
             self.revision += 1
+            self.segment_policy_revision = self.policy_revision
             self.segment_id = segment or uuid.uuid4().hex
             self.segment_at = min(now, at or now)
+        self.recorder.continuing()
         self.pending += text
         self.last_fragment = now
         if self.debounce:
             self.debounce.cancel()
         self.debounce = asyncio.get_running_loop().call_later(1.25, self.settle, now)
         # Arm playback before the first syllable. Audio still waits for the user to yield.
-        if not self.policy.open and invited(self.pending, self.policy.frequency == "listen"):
+        if (
+            self.segment_policy_revision == self.policy_revision
+            and not self.policy.open
+            and invited(self.pending, self.policy.frequency == "listen")
+        ):
             await self.grant("question", held=True)
         # A live model can answer from memory without delegating. Honour an
         # explicit source check even in that case, without extra unsolicited audio.
@@ -379,6 +454,7 @@ class LiveInterviewBridge:
         self.debounce = None
         if not text:
             return
+        controls = self.segment_policy_revision
         self.last_user = text
         self.last_flush = time.monotonic()
         turn = self.store.append_transcript(
@@ -391,27 +467,42 @@ class LiveInterviewBridge:
             {"type": "transcript", "speaker": "User", "time": turn.session_time, "text": text}
         )
         if recorded:
+            self.recorder.flush()
             return
         choice, text = split_command(text)
-        if choice:
+        if choice and controls == self.policy_revision:
             await self.settings(**choice)
         if not text:
+            self.recorder.flush()
             return
         if cancelled(text):
+            self.recorder.flush()
             await self.interrupt()
         else:
             self.recorder.submit(
-                Segment(text, turn.session_time, self.revision, self.epoch, self.segment_at)
+                Segment(
+                    text, turn.session_time, self.revision, self.epoch, self.segment_at, controls
+                )
             )
             scope = research_scope(text)
             if scope and not isinstance(self.provider, OpenAILive) and not self.ending:
                 self.spawn(self.lookup(text, scope))
 
-    async def apply_command(self, mode, frequency, revision):
+    def can_respond(self, segment: Segment) -> bool:
+        return (
+            not self.paused
+            and not self.ending
+            and self.status == "connected"
+            and segment.revision == self.revision
+            and segment.epoch == self.epoch
+            and segment.policy_revision == self.policy_revision
+        )
+
+    async def apply_command(self, mode, frequency, segment: Segment):
         """A setting change the observer heard inside ordinary speech."""
         mode = mode if mode in MODES else None
         frequency = frequency if frequency in FREQUENCIES or frequency == "resume" else None
-        if (mode or frequency) and revision == self.revision and not self.paused and not self.ending:
+        if (mode or frequency) and self.can_respond(segment):
             await self.settings(mode, frequency)
 
     async def send_correction(self):
@@ -429,12 +520,10 @@ class LiveInterviewBridge:
                 "thinking", "Updated session facts. " + " ".join(facts)[:440]
             )
 
-    async def clarify(self, question, revision):
+    async def clarify(self, question, segment: Segment):
         await asyncio.sleep(2.5)
         if (
-            self.paused
-            or self.ending
-            or self.revision != revision
+            not self.can_respond(segment)
             or self.policy.open
             or self.playing
             or self.policy.frequency != "quiet"
@@ -572,7 +661,7 @@ class LiveInterviewBridge:
         if self.paused:
             return
         await self.flush_speech()
-        self.recorder.keep_draft()
+        self.recorder.flush(verbatim_only=True)
         self.paused = True
         self.pause_start = self.store.elapsed_hhmmss()
         self.status = "paused"
@@ -611,6 +700,7 @@ class LiveInterviewBridge:
         elif kind == "disconnected":
             await self.disconnect()
         elif kind == "policy":
+            self.recorder.flush()
             await self.settings(data.get("mode"), data.get("frequency"))
         elif self.paused:
             return
@@ -639,14 +729,31 @@ class LiveInterviewBridge:
                 self.latest_jpeg = image
                 self.jpeg_at = time.monotonic()
                 await self.provider.media(image, video=True)
+        elif kind == "reply":
+            self.audio_boundary(data["reply_id"], data["active"])
+            if data["active"]:
+                await self.show_held()
+        elif kind == "progress" and data.get("id") == self.permit_id:
+            if self.playout and self.playout.reply.buffer_id == data.get("reply_id"):
+                self.playout.progress(data["played_ms"], data.get("from_start", True))
         elif kind == "playback" and data.get("id") == self.permit_id:
             await self.playback(
-                data["active"], data.get("interrupted", False), data.get("held") is True
+                data["active"],
+                data.get("interrupted", False),
+                data.get("held") is True,
+                buffer_id=data.get("reply_id"),
+                played_ms=data.get("played_ms", 0),
+                complete=data.get("complete", data.get("reply_id") is None),
+                from_start=data.get("from_start", True),
             )
         elif kind == "replay":
-            await self.replay()
+            self.policy_revision += 1
+            await self.replay(data.get("reply_id"))
+        elif kind == "replay_unavailable" and data.get("id") == self.permit_id:
+            self.policy.revoke()
         elif kind == "ask":
-            if self.policy.invitation == "ask":
+            self.policy_revision += 1
+            if self.policy.invitation == "ask" and self.policy.open:
                 await self.interrupt()
             else:
                 await self.grant("ask")
@@ -681,9 +788,20 @@ class LiveInterviewBridge:
             await self.refresh()
             await self.send_correction()
         elif kind == "rehearse" and self.protocol == "local":
-            await self.fragment("User", data["text"].strip()[:3000])
-            await self.flush_speech()
-            self.recorder.flush()
+            # The typed field is labelled feedback. Never interpret it as a voice command.
+            text = data["text"].strip()[:3000]
+            if text:
+                self.revision += 1
+                self.store.append_transcript("User", text, segment=uuid.uuid4().hex)
+                await self.send_json(
+                    {
+                        "type": "transcript",
+                        "speaker": "User",
+                        "time": self.store.elapsed_hhmmss(),
+                        "text": text,
+                    }
+                )
+                self.recorder.spawn(self.recorder.manual(text[:90], {"spoken_feedback": text}))
 
     async def finish(self):
         if self.ending:

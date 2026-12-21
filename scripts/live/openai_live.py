@@ -122,7 +122,13 @@ class OpenAILive:
         elif kind in ("session.input_transcript.delta", "session.output_transcript.delta"):
             speaker = "User" if kind == "session.input_transcript.delta" else "Interviewer"
             offset = max(0, event.get("start_ms", 0)) / 1000
-            await session.fragment(speaker, event.get("delta", ""), at=self.started_at + offset)
+            await session.fragment(
+                speaker,
+                event.get("delta", ""),
+                at=self.started_at + offset,
+                start_ms=event.get("start_ms"),
+                end_ms=event.get("end_ms"),
+            )
         elif kind == "session.delegation.created":
             delegation = event["delegation"]
             if delegation["target"] == "client":
