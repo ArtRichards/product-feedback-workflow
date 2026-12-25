@@ -1,0 +1,12 @@
+{
+  "product": "Example Studio",
+  "project": "approvals",
+  "build": "Staging",
+  "session_notes": "Review how a new client finds and approves the first design.",
+  "baseline": ["product/overview.md", "product/business.md"],
+  "foundations": ["product/charter.md", "product/use-cases.md"],
+  "docs": ["product/glossary.md"],
+  "milestones": ["app/specs/approvals"],
+  "tickets": ["reviewed-reports"],
+  "code": ["app/src/approvals"]
+}

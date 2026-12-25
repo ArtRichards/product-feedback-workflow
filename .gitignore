@@ -28,3 +28,9 @@ timestamps.txt
 *.jpg
 *.jpeg
 *.webp
+
+# Local live profiles, manifests and private output
+live-context.json
+/context/
+/live-20*/
+.ruff_cache/

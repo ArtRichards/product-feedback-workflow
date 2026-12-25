@@ -1,0 +1,3 @@
+# OpenAI live, browser server and local preparation. No Google credentials needed.
+httpx2>=2.0,<3
+websockets>=14,<18

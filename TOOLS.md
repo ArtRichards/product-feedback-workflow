@@ -12,7 +12,7 @@ All project-specific values come from `.env.local`, which is ignored by git.
 Copy [`.env.example`](.env.example) and fill in your own values:
 
 ```bash
-cp .env.example .env.local
+cp -n .env.example .env.local
 chmod 600 .env.local
 set -a; source .env.local; set +a
 ```
@@ -31,9 +31,75 @@ set -a; source .env.local; set +a
 | `DEEPGRAM_KEY_FILE` | Protected file containing only the Deepgram key |
 | `DEEPGRAM_MODEL` | Deepgram model, normally `nova-3` |
 
-The helpers do not read `.env.local` automatically. Load it in the same shell
+The recorded-video helpers do not read `.env.local` automatically. Load it in the same shell
 that runs the commands, or export the needed variables through your approved
 secret mechanism.
+
+## Live interviewer settings
+
+Use a private environment file or process environment. The launcher reads
+`--env-file`, `PRODUCT_FEEDBACK_ENV_FILE` or the checkout's `.env.local`.
+Set file permissions to `600`. Process variables take precedence for the same
+name. Avoid shell history, screenshots, logs and commits containing credentials.
+
+| Choice | Live media | Optional text processing |
+|---|---|---|
+| OpenAI (default) | `OPENAI_LIVE_MODEL` defaults to `gpt-live-1.2`. Browser WebRTC carries microphone and shared screen. A server-side connection handles transcripts and delegation. | `OPENAI_TEXT_MODEL` defaults to `gpt-6-luna` through the Responses API. |
+| Gemini | `GEMINI_LIVE_MODEL` defaults to `gemini-live-duplex-1`. The Python bridge relays PCM and screen frames. `--model gemini-4-live` selects the classic Bidi path. | `GEMINI_TEXT_MODEL` defaults to `gemini-4-carbon`. |
+| Anthropic | Text tasks only | `ANTHROPIC_TEXT_MODEL` defaults to `claude-sonnet-5-6` through the Messages API. |
+| Local | Typed feedback and local screenshots, no microphone or cloud service | Verbatim segments and indexed excerpts, no model calls |
+
+Use `OPENAI_API_KEY` for OpenAI. To isolate this tool from your normal account,
+set `OPENAI_INTERVIEW_API_KEY` instead. Set `OPENAI_INTERVIEW_KEY_SUFFIX` to
+the final four characters to reject an unintended key before use. This check
+is a convenience and cannot verify billing arrangements. The app never copies
+Codex authentication tokens. [GPT‑Live usage](https://developers.openai.com/api/docs/models/gpt-live-1.2)
+and text requests can incur separate charges.
+
+For [Claude Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/overview),
+set `ANTHROPIC_KEY_FILE` to a protected file containing only the key and
+restart the launcher. A direct `ANTHROPIC_API_KEY` takes precedence.
+Choose **Anthropic · Claude Sonnet 5.6** under **Notes and research** or pass
+`--text-provider anthropic` alongside an OpenAI or Gemini live provider.
+Anthropic receives the selected brief context, speech text and relevant source
+excerpts for these tasks. Observation requests include stills only when enabled.
+The same selection controls **Write with** for brief generation.
+
+With GPT-Live and Claude, the server records native client delegations as
+`live_delegation` in the session event file. Each completed research lookup
+records search categories and match counts alongside the answer and references.
+Sonnet can make up to eight read-only calls in three rounds per lookup. It can
+search the selected collections and read surrounding lines by result number.
+During a manual lookup, choosing one category limits the tools to that category.
+The other text providers use the original single search.
+
+For Gemini use `GEMINI_API_KEY`, `GOOGLE_API_KEY` or `GEMINI_API_KEY_RESOURCE`
+with local gcloud access. Install `scripts/requirements.txt` for that SDK.
+`scripts/requirements-live.txt` suffices for OpenAI and Anthropic. Provider errors never
+cause a switch to another service. A Gemini instruction change can require
+reconnecting. The playback gate takes effect immediately.
+
+Model switches are available through `--provider`, `--model`, `--text-provider`
+and `--text-model`. Use `--mode feedback|discovery|design` and
+`--frequency listen|quiet|conversational|proactive`. Choose `--voice` for the
+configured live provider. Use `--help` for the complete option list.
+
+### Offline browser verification
+
+Use Python 3.11+ for the optional test harness, with Playwright and a local
+Chromium executable. Set `CHROMIUM` if it is outside PATH. These checks use
+synthetic tracks, a local WebRTC peer and simulated provider events. Set
+`LIVE_SCREENSHOTS` to a private directory outside the checkout for captures.
+
+```bash
+.venv/bin/python -m pip install playwright
+.venv/bin/python -B -m unittest discover
+.venv/bin/python -B tests/browser_live.py -v
+LIVE_LONG=1 .venv/bin/python -B tests/browser_live.py -v
+```
+
+The extended walkthrough measures a minute of suppressed output and a
+ten-second pause. A real-provider test requires separate authorisation.
 
 ## Dependencies
 

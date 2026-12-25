@@ -1,0 +1,10 @@
+[project]
+name = "live-interviewer"
+
+[archive]
+dir = "archive"
+date_format = "%Y-%m-%d"
+
+[exclude]
+# Preserve the original response as plain Markdown without managed metadata.
+globs = ["live-interviewer-proposal.md"]
