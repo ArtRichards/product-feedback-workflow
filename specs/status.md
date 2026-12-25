@@ -3,12 +3,12 @@
 Lifecycle: active
 Role: status
 Project: live-interviewer
-Updated: 2026-12-21
+Updated: 2026-12-25
 
 Related:
 - references: architecture.md
 
-The interviewer is implemented on `feat/openai-live-interviewer`. The browser, CLI and companion skill share private briefs. The live conversation defaults to GPT‑Live‑1.2 with Feedback capture and Quiet. Gemini remains selectable. The recorded-video helpers retain the newer default from `main`.
+The live interviewer supports delegated research with Claude Sonnet. It checks the workflow behind a specific example against the selected code and milestone history. The browser, CLI and companion skill share private briefs. The live conversation defaults to GPT‑Live‑1.2 with Feedback capture and Quiet. Gemini remains selectable. The recorded-video helpers retain their existing model default.
 
 Start with `./scripts/start_live.sh --provider local` for an offline walkthrough or supply a private manifest for a product review. See the [runbook](env-and-tooling.md) for the operator and test commands.
 

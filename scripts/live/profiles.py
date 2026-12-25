@@ -404,6 +404,7 @@ class Profiles:
             **self.inputs,
             "default_build": self.index.config.build,
             "stats": self.index.summary_stats(),
+            "include_code": self.index.config.include_code,
             "warnings": self.warnings,
             "briefs": {level: brief.preview() for level, brief in self.briefs.items()},
         }

@@ -1,11 +1,11 @@
 <!-- docs:generated start -->
-_Generated 2026-12-21. 16 docs active, 0 archived._
+_Generated 2026-12-25. 16 docs active, 0 archived._
 
 ## Project — live-interviewer
 
 ### Active — Status
 
-- [status.md](status.md) — _status_ — The interviewer is implemented on `feat/openai-live-interviewer`. The browser, CLI and companion skill share private…. Updated 2026-12-21.
+- [status.md](status.md) — _status_ — The live interviewer supports delegated research with Claude Sonnet. It checks the workflow behind a specific example…. Updated 2026-12-25.
 
 ### Active — Charter
 
@@ -13,7 +13,7 @@ _Generated 2026-12-21. 16 docs active, 0 archived._
 
 ### Active — Plan
 
-- [data-plan.md](data-plan.md) — _plan_ — The private `live-context.json` manifest defines the product and available roots. Only selected sections enter the live…. Updated 2026-12-21.
+- [data-plan.md](data-plan.md) — _plan_ — The private `live-context.json` manifest defines the product and available roots. Only selected sections enter the live…. Updated 2026-12-25.
 - [documentation-plan.md](documentation-plan.md) — _plan_ — Start at the [project overview](status.md). Use the [charter](charter.md) for intent, [scope](scope-and-constraints.md)…. Updated 2026-12-21.
 
 ### Active — Spec
@@ -34,7 +34,7 @@ _Generated 2026-12-21. 16 docs active, 0 archived._
 
 ### Active — Runbook
 
-- [env-and-tooling.md](env-and-tooling.md) — _runbook_ — The current `feat/openai-live-interviewer` branch combines the Gemini prototype and the reporting defaults from `main`.…. Updated 2026-12-21.
+- [env-and-tooling.md](env-and-tooling.md) — _runbook_ — The local server uses Python and serves browser modules directly. Run in Chromium on loopback. Install…. Updated 2026-12-25.
 
 ### Active — Reference
 
@@ -43,11 +43,11 @@ _Generated 2026-12-21. 16 docs active, 0 archived._
 
 ### Active — Sketch
 
-- [architecture.md](architecture.md) — _sketch_ — The local application owns a session with one selected live provider. The browser controls media and playback. Text…. Updated 2026-12-21.
+- [architecture.md](architecture.md) — _sketch_ — The local application owns a session with one selected live provider. The browser controls media and playback. Text…. Updated 2026-12-25.
 
 ### Active — Outline
 
-- [test-strategy.md](test-strategy.md) — _outline_ — Use a fictional product, a synthetic screen and a scripted reviewer. Measure what reaches the speakers and what…. Updated 2026-12-21.
+- [test-strategy.md](test-strategy.md) — _outline_ — Use a fictional product, a synthetic screen and a scripted reviewer. Measure what reaches the speakers and what…. Updated 2026-12-25.
 
 ## Archived
 

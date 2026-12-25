@@ -3,7 +3,7 @@
 Lifecycle: active
 Role: outline
 Project: live-interviewer
-Updated: 2026-12-21
+Updated: 2026-12-25
 
 Related:
 - references: scope-and-constraints.md
@@ -28,6 +28,8 @@ Use a fictional product, a synthetic screen and a scripted reviewer. Measure wha
 | Hand off the result. | Another model can trace statements, corrections and evidence into one report without promoting a suggestion to a user decision. |
 
 ## Context and tool checks
+
+- Delegate a follow-up that names no sources. Verify Claude receives the checked briefs and recent speech, can search shared behavior in code and archived milestones, and can read surrounding lines by reference. Check that unchecked sources stay unavailable and a privacy pause stops follow-up calls.
 
 - Exercise UI and skill against the same manifest. A first run generates missing briefs. A second unchanged run makes zero generation calls. Change a source, remove another and edit the same paragraph manually. Verify the diff, preservation of edits, source warnings, independent inclusion and reconnect with the earlier revision.
 - Index two historical reports with the same local finding ID. Confirm independent evidence, scoped search and excerpts containing the matching terms. Ensure archives, unselected roots and generated context cannot leak into broad results.

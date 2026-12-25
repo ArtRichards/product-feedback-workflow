@@ -16,6 +16,7 @@ from pathlib import Path
 from live.config import (
     DEFAULT_LIVE_MODEL,
     ROOT,
+    TEXT_DEFAULTS,
     Settings,
     load_env_file,
     redact_secret,
@@ -98,7 +99,7 @@ def parse_args(argv=None):
     )
     parser.add_argument(
         "--text-provider",
-        choices=providers,
+        choices=list(TEXT_DEFAULTS),
         help="Observation and research provider. Defaults to the live provider.",
     )
     parser.add_argument("--text-model", help="Override the chosen text model.")

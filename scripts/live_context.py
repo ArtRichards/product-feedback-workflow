@@ -290,6 +290,7 @@ class ContextConfig:
     project: str = ""
     build: str = ""
     excluded: list[Path] = field(default_factory=list)
+    include_code: bool = False
 
     @classmethod
     def from_manifest(cls, manifest_path: Path) -> ContextConfig:
@@ -319,6 +320,7 @@ class ContextConfig:
             project=str(data.get("project") or "").strip(),
             build=str(data.get("build") or "").strip(),
             excluded=[manifest_path, base_dir / "context"],
+            include_code=data.get("include_code") is True,
             product=str(data.get("product") or "Product").strip(),
             session_notes=str(data.get("session_notes") or data.get("extra_notes") or "").strip(),
             baseline_paths=_resolve_list(("baseline", "baseline_files", "baseline_paths")),
@@ -854,11 +856,19 @@ class ProductContextIndex:
         }
 
     def search_context(
-        self, query: str, scope: str = "all", limit: int = 2, *, include_archived: bool = False
+        self,
+        query: str,
+        scope: str = "all",
+        limit: int = 2,
+        *,
+        include_archived: bool = False,
+        excerpt_chars: int = 310,
+        prefer_active: bool = True,
     ) -> dict[str, Any]:
         query = (query or "").strip()[:300]
         scope = (scope or "all").strip().lower()
-        limit = max(1, min(int(limit or 2), 2))
+        limit = max(1, min(int(limit or 2), 6))
+        excerpt_chars = max(1, min(excerpt_chars, 850))
         ignore = {
             "the",
             "can",
@@ -907,18 +917,22 @@ class ProductContextIndex:
                 score *= 1.6
             if self.config.project and self.config.project.casefold() == chunk.project.casefold():
                 score *= 2
-            if chunk.archived:
+            if chunk.archived and prefer_active:
                 score *= 0.6
             ranked.append((score, chunk, sorted(weights, key=weights.get, reverse=True)))
 
         ranked.sort(key=lambda hit: (hit[0], hit[1].mtime), reverse=True)
         results = []
         seen = set()
+        per_source = Counter()
         for score, chunk, terms in ranked:
-            excerpt = _excerpt(chunk.text, [query.lower(), *terms])
+            if per_source[chunk.doc_id] >= 2:
+                continue
+            excerpt = _excerpt(chunk.text, [query.lower(), *terms], excerpt_chars)
             if excerpt.casefold() in seen:
                 continue
             seen.add(excerpt.casefold())
+            per_source[chunk.doc_id] += 1
             results.append(
                 {
                     "scope": chunk.scope,

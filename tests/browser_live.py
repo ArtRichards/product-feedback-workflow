@@ -133,6 +133,7 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
                     "product": "Daymark",
                     "baseline": ["baseline.md"],
                     "milestones": ["queue.md"],
+                    "code": ["queue.js"],
                     "session_notes": "Review the approvals queue as a first-time studio member.",
                 }
             )
@@ -141,6 +142,7 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
             "# Daymark\nStudio teams share a single queue for client approvals.\n"
         )
         (self.root / "queue.md").write_text("The approvals queue retains the last selected filter.")
+        (self.root / "queue.js").write_text("const queue = [];")
         args = parse_args(["--context-manifest", str(manifest), "--text-provider", "local"])
         with patch.dict(os.environ, {"OPENAI_API_KEY": "synthetic-only"}, clear=True):
             settings = Settings(args)
@@ -203,6 +205,40 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
             dest = Path(folder).resolve()
             self.assertNotIn(ROOT, dest.parents)
             await self.page.screenshot(path=dest / f"{name}.png", full_page=True)
+
+    async def test_code_permission_is_opt_in_and_can_be_unchecked(self):
+        p = self.page
+        code = p.get_by_role("checkbox", name="Source code")
+        self.assertFalse(await code.is_checked())
+        manifest = self.root / "manifest.json"
+        manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "include_code": True}))
+        self.app.spaces[0] = Workspace(self.app.args, manifest)
+        await p.reload()
+        await p.wait_for_selector(".brief")
+        self.assertTrue(await code.is_checked())
+        await code.uncheck()
+        await p.click("#refresh")
+        await p.wait_for_selector("#toast")
+        self.assertFalse(await code.is_checked())
+
+    async def test_sonnet_is_a_separate_notes_choice(self):
+        p = self.page
+        self.assertEqual(await p.locator('#provider option[value="anthropic"]').count(), 0)
+        await p.select_option("#textProvider", label="Anthropic · Claude Sonnet 5.6")
+        self.assertEqual(await p.input_value("#provider"), "openai")
+        self.assertIn("ANTHROPIC_API_KEY", await p.inner_text("#missing"))
+        self.assertTrue(await p.is_disabled("#start"))
+
+        self.app.settings.anthropic_key = "synthetic-only"
+        await p.reload()
+        await p.wait_for_selector(".brief")
+        await p.select_option("#textProvider", "anthropic")
+        self.assertTrue(await p.is_enabled("#start"))
+        self.assertIn("claude-sonnet-5-6", await p.inner_text("#routing"))
+        self.assertTrue(await p.is_hidden("#missing"))
+        await p.select_option("#provider", "local")
+        self.assertEqual(await p.input_value("#textProvider"), "local")
+        self.assertTrue(await p.is_disabled("#textProvider"))
 
     async def test_preparation_and_silent_walkthrough(self):
         p = self.page

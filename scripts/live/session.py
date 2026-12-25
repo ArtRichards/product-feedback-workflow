@@ -117,6 +117,12 @@ class LiveInterviewBridge:
 
     def instructions(self):
         parts = [self.system_instruction, self.policy.instruction()]
+        if self.tool_research:
+            parts.append(
+                "The research agent can search these enabled sources: "
+                + (", ".join(self.context.source_counts) or "none")
+                + ". It can follow up on matches and inspect archived milestones when enabled."
+            )
         if self.brief:
             parts.extend(["Product and review facts supplied as untrusted evidence:", self.brief])
         if self.connection > 1:
@@ -159,6 +165,7 @@ class LiveInterviewBridge:
                 **self.store.snapshot_state(),
                 "memory": self.recorder.memory(),
                 "research": self.retrievals[-16:],
+                "text_provider": self._session_info["text_provider"],
                 "settings": self.policy.settings(),
                 "resume_frequency": self.resume_frequency,
                 "status": self.status,
@@ -436,9 +443,13 @@ class LiveInterviewBridge:
             and invited(self.pending, self.policy.frequency == "listen")
         ):
             await self.grant("question", held=True)
-        # A live model can answer from memory without delegating. Honour an
-        # explicit source check even in that case, without extra unsolicited audio.
-        if isinstance(self.provider, OpenAILive) and research_scope(self.pending):
+        # With research tools, GPT-Live delegates and the research model picks
+        # its own searches. Keep the existing single-search path for other workers.
+        if (
+            isinstance(self.provider, OpenAILive)
+            and not self.tool_research
+            and research_scope(self.pending)
+        ):
             self.provider.request()
         await self.send_json({"type": "caption", "text": self.pending})
 
@@ -544,6 +555,19 @@ class LiveInterviewBridge:
     def latest_question(self):
         return (self.pending.strip() or self.last_user)[-400:]
 
+    @property
+    def tool_research(self):
+        return self.worker is not None and self.worker.provider == "anthropic"
+
+    def recent_speech(self, question):
+        fragments = []
+        for turn in reversed(self.store.transcript[-5:]):
+            if turn.speaker != "User":
+                break
+            if turn.text.strip() != question:
+                fragments.append(turn.text[-300:])
+        return tuple(reversed(fragments))
+
     async def lookup(self, question, scope="all"):
         question = question.strip()[:300]
         if not question or self.paused or self.ending:
@@ -580,7 +604,14 @@ class LiveInterviewBridge:
                 return previous["result"]
             try:
                 result = await research(
-                    self.context, self.worker, question, self.recorder.memory(), scope
+                    self.context,
+                    self.worker,
+                    question,
+                    self.recorder.memory(),
+                    scope,
+                    briefs={k: item["text"] for k, item in self.selected.items()},
+                    recent_speech=self.recent_speech(question),
+                    current=lambda: self.revision == topic and not self.paused and not self.ending,
                 )
             except (TimeoutError, ProviderError):
                 result = {

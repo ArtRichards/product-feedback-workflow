@@ -3,11 +3,11 @@
 Lifecycle: active
 Role: runbook
 Project: live-interviewer
-Updated: 2026-12-21
+Updated: 2026-12-25
 
 ## Baseline and runtimes
 
-The current `feat/openai-live-interviewer` branch combines the Gemini prototype and the reporting defaults from `main`. The local server uses Python and serves browser modules directly. Run in Chromium on loopback. Install `scripts/requirements-live.txt` for OpenAI or local use, and `scripts/requirements.txt` for the full suite including Gemini.
+The local server uses Python and serves browser modules directly. Run in Chromium on loopback. Install `scripts/requirements-live.txt` for OpenAI, Claude research or local use, and `scripts/requirements.txt` for the full suite including Gemini.
 
 ## Existing commands
 
@@ -30,4 +30,4 @@ Run `.venv/bin/python -B tests/browser_live.py -v` with Playwright, Python 3.11+
 
 Start `./scripts/start_live.sh /path/to/live-context.json` to prepare and connect, or use `--provider local` to rehearse with typed feedback. The local UI uses `127.0.0.1:8765` by default. Choose a provider and confirm the sharing scope before starting.
 
-Set private credentials in the environment or the ignored local environment file. `OPENAI_INTERVIEW_API_KEY` overrides `OPENAI_API_KEY`. The optional `OPENAI_INTERVIEW_KEY_SUFFIX` guard rejects a mismatched key. Use Gemini credentials only for Gemini services. See the repository's `TOOLS.md` for operational details and [open checks](followup-log.md) for verification scope.
+Set private credentials in the environment or the ignored local environment file. `OPENAI_INTERVIEW_API_KEY` overrides `OPENAI_API_KEY`. The optional `OPENAI_INTERVIEW_KEY_SUFFIX` guard rejects a mismatched key. Use Gemini credentials only for Gemini services. For Claude notes and research, set `ANTHROPIC_KEY_FILE` to a protected file containing only the key. A direct `ANTHROPIC_API_KEY` takes precedence. Choose Claude under **Notes and research** or use `--text-provider anthropic`. See the repository's `TOOLS.md` for operational details and [open checks](followup-log.md) for verification scope.

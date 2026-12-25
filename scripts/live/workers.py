@@ -11,6 +11,7 @@ from typing import Any
 from live_context import ProductContextIndex
 
 from .config import ROOT
+from .research import ResearchTools
 
 OBSERVER = (ROOT / "prompts/10-observer.md").read_text(encoding="utf-8")
 RESEARCH = (ROOT / "prompts/11-research.md").read_text(encoding="utf-8")
@@ -37,7 +38,7 @@ def object_schema(properties):
     }
 
 
-# Keep the schemas identical for both text providers. Null means "leave unchanged".
+# Keep the schemas identical for all text providers. Null means "leave unchanged".
 SCHEMAS = {
     "brief": object_schema({"markdown": {"type": "string"}}),
     "research": object_schema(
@@ -76,15 +77,17 @@ class ProviderError(RuntimeError):
 
 
 async def openai_post(endpoint: str, key: str, body: dict) -> dict:
+    return await _post_json(
+        "OpenAI", f"https://api.openai.com/v1/{endpoint}", {"Authorization": f"Bearer {key}"}, body
+    )
+
+
+async def _post_json(provider: str, url: str, headers: dict, body: dict) -> dict:
     import httpx2
 
     try:
         async with httpx2.AsyncClient(timeout=22.0) as client:
-            response = await client.post(
-                f"https://api.openai.com/v1/{endpoint}",
-                headers={"Authorization": f"Bearer {key}"},
-                json=body,
-            )
+            response = await client.post(url, headers=headers, json=body)
             response.raise_for_status()
             return response.json()
     except httpx2.HTTPStatusError as exc:
@@ -93,7 +96,8 @@ async def openai_post(endpoint: str, key: str, body: dict) -> dict:
             401: "check the API key",
             403: "check model access",
             429: "check quota and rate limits",
-            400: "check model, voice and request settings",
+            400: "check model and request settings",
+            404: "check model availability",
         }.get(status, "try again later")
         parameter = ""
         try:
@@ -102,9 +106,61 @@ async def openai_post(endpoint: str, key: str, body: dict) -> dict:
                 parameter = f" for {raw}"
         except (ValueError, KeyError, TypeError, AttributeError):
             pass
-        raise ProviderError(f"OpenAI returned {status}{parameter}. Please {reason}.") from None
+        raise ProviderError(f"{provider} returned {status}{parameter}. Please {reason}.") from None
     except (httpx2.HTTPError, ValueError):
-        raise ProviderError("Could not reach OpenAI or read its response.") from None
+        raise ProviderError(f"Could not reach {provider} or read its response.") from None
+
+
+async def _claude_text(key, model, instructions, data, images, shape, tools=None):
+    content = [{"type": "text", "text": data}]
+    for number, image in (images or {}).items():
+        content.append({"type": "text", "text": f"Screen for speech part {number}"})
+        content.append(
+            {
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": "image/png" if image.startswith(b"\x89PNG") else "image/jpeg",
+                    "data": base64.b64encode(image).decode("ascii"),
+                },
+            }
+        )
+    messages = [{"role": "user", "content": content}]
+    body = {
+        "model": model,
+        "system": instructions,
+        "messages": messages,
+        "max_tokens": 4096,
+        "output_config": {
+            "effort": "low",
+            "format": {"type": "json_schema", "schema": shape},
+        },
+    }
+    if tools:
+        body["tools"] = tools.definitions()
+    for turn in range(ResearchTools.MAX_ROUNDS + 1):
+        if tools:
+            if not tools.current():
+                raise TimeoutError
+            if turn == tools.MAX_ROUNDS or len(tools.trace) >= tools.MAX_CALLS:
+                body["tool_choice"] = {"type": "none"}
+        response = await _post_json(
+            "Anthropic",
+            "https://api.anthropic.com/v1/messages",
+            {"x-api-key": key, "anthropic-version": "2026-10-21"},
+            {**body, "messages": list(messages)},
+        )
+        if response["stop_reason"] != "tool_use" or not tools or "tool_choice" in body:
+            break
+        blocks = response["content"]
+        calls = [block for block in blocks if block["type"] == "tool_use"]
+        if not calls:
+            break
+        messages.append({"role": "assistant", "content": blocks})
+        messages.append({"role": "user", "content": await tools.run(calls)})
+    if response["stop_reason"] != "end_turn":
+        raise ProviderError("Claude did not complete the structured response.")
+    return "".join(block["text"] for block in response["content"] if block["type"] == "text")
 
 
 class TextModel:
@@ -120,6 +176,7 @@ class TextModel:
         images: dict[int, bytes] | None = None,
         *,
         schema: str,
+        tools: ResearchTools | None = None,
     ) -> dict:
         data = json.dumps(payload, ensure_ascii=False)
         shape = SCHEMAS[schema]
@@ -157,6 +214,10 @@ class TextModel:
                     for item in response.get("output", [])
                     for c in item.get("content", [])
                     if c.get("type") == "output_text"
+                )
+            elif self.provider == "anthropic":
+                raw = await _claude_text(
+                    self.key, self.model, instructions, data, images, shape, tools
                 )
             elif self.provider == "gemini":
                 from google import genai
@@ -252,42 +313,76 @@ async def research(
     question: str,
     memory: dict,
     scope: str = "all",
+    *,
+    briefs: dict[str, str] | None = None,
+    recent_speech: tuple[str, ...] = (),
+    current=lambda: True,
 ) -> dict:
     """Return small attributed answers. Never let a model read an arbitrary file."""
-    historical = bool(
-        re.search(r"\b(archived?|historical|previous version|old spec)\b", question, re.I)
-    )
-    if scope == "all" and re.search(
-        r"\b(source code|handler|implementation|in code)\b", question, re.I
-    ):
-        scope = "code"
-    hits = await asyncio.to_thread(
-        index.search_context, question, scope, include_archived=historical
-    )
-    docs = hits["results"]
-    if not docs:
-        return {"answer": "No matching evidence in the selected sources.", "references": []}
-    answer = "\n".join(d["excerpt"] for d in docs)
-    if model:
+    if model and model.provider == "anthropic":
+        tools = ResearchTools(index, scope, current)
+        if not tools.scopes:
+            return {"answer": "No sources enabled for this lookup.", "references": []}
+        instructions = (ROOT / "prompts/11-research-tools.md").read_text(encoding="utf-8")
         result = await asyncio.wait_for(
             model.json(
-                RESEARCH,
+                instructions,
                 {
                     "question": question,
+                    "selected_briefs": briefs or {},
                     "current_task": memory,
-                    "excerpts": docs,
+                    "recent_speech": recent_speech,
                 },
                 schema="research",
+                tools=tools,
             ),
-            timeout=12,
+            timeout=30,
         )
-        if isinstance(result.get("answer"), str) and result["answer"].strip():
-            answer = result["answer"].strip()
-            refs = result.get("references")
-            if isinstance(refs, list) and refs:
-                docs = [d for n, d in enumerate(docs, 1) if n in refs]
+        docs = tools.citations(result.get("references"))
+        answer = (
+            result["answer"] if tools.trace else "No sources were checked. Leave this unverified."
+        )
+        trace = tools.trace
+    else:
+        trace = []
+        historical = bool(
+            re.search(r"\b(archived?|historical|previous version|old spec)\b", question, re.I)
+        )
+        if scope == "all" and re.search(
+            r"\b(source code|handler|implementation|in code)\b", question, re.I
+        ):
+            scope = "code"
+        hits = await asyncio.to_thread(
+            index.search_context, question, scope, include_archived=historical
+        )
+        docs = hits["results"]
+        if not docs:
+            return {"answer": "No matching evidence in the selected sources.", "references": []}
+        answer = "\n".join(d["excerpt"] for d in docs)
+        if model:
+            result = await asyncio.wait_for(
+                model.json(
+                    RESEARCH,
+                    {
+                        "question": question,
+                        "selected_briefs": briefs or {},
+                        "current_task": memory,
+                        "excerpts": docs,
+                    },
+                    schema="research",
+                ),
+                timeout=12,
+            )
+            if isinstance(result.get("answer"), str) and result["answer"].strip():
+                answer = result["answer"].strip()
+                refs = result.get("references")
+                if isinstance(refs, list) and refs:
+                    docs = [d for n, d in enumerate(docs, 1) if n in refs]
     refs = [
         f"{d['source'][:100]} L{d['lines']} ({d['modified_date']}{', archived' if d['archived'] else ''})"
         for d in docs
     ]
-    return {"answer": answer[:600], "references": refs}
+    response = {"answer": answer[:600], "references": refs}
+    if trace:
+        response["searches"] = trace
+    return response

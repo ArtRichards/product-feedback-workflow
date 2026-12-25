@@ -21,7 +21,8 @@ from live.gemini import GeminiLive
 from live.openai_live import OpenAILive
 from live.policy import Policy, command, invited, split_command
 from live.recording import Frame
-from live.workers import ProviderError, TextModel
+from live.research import ResearchTools
+from live.workers import SCHEMAS, ProviderError, TextModel
 from live_context import ContextConfig, ProductContextIndex
 from live_session import LiveInterviewBridge, parse_args
 from live_store import LiveSessionStore
@@ -143,6 +144,86 @@ class SpeakingTests(unittest.TestCase):
                 Settings(parse_args(["--model", "gemini-live-duplex-1"])).provider, "gemini"
             )
             self.assertEqual(Settings(parse_args(["--protocol", "bidi"])).provider, "gemini")
+
+
+class AnthropicTests(unittest.IsolatedAsyncioTestCase):
+    async def test_private_key_file_is_optional_and_stays_server_side(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {}, clear=True):
+            path = Path(tmp) / "private-token"
+            env = Path(tmp) / ".env"
+            env.write_text(f"ANTHROPIC_KEY_FILE={path}\n")
+            args = parse_args(["--env-file", str(env)])
+            self.assertFalse(Settings(args).public()["available"]["anthropic"])
+            path.write_text("test-only-secret\n")
+            settings = Settings(args)
+            self.assertEqual(await settings.key("anthropic"), "test-only-secret")
+            self.assertNotIn(str(path), str(settings.public()))
+            self.assertNotIn("test-only-secret", str(settings.public()))
+            path.write_text("malformed\nsecond-line")
+            self.assertFalse(Settings(args).public()["available"]["anthropic"])
+            with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "override"}):
+                self.assertEqual(await Settings(args).key("anthropic"), "override")
+
+    async def test_text_only_settings_and_key_isolation(self):
+        args = parse_args(["--text-provider", "anthropic"])
+        with patch.dict("os.environ", {}, clear=True):
+            settings = Settings(args)
+            self.assertFalse(settings.public()["available"]["anthropic"])
+            with self.assertRaisesRegex(ValueError, "ANTHROPIC_API_KEY"):
+                await settings.key("anthropic")
+        with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "private-key"}, clear=True):
+            settings = Settings(args)
+            public = settings.public()
+            self.assertNotIn("private-key", str(public))
+            self.assertEqual(await settings.key("anthropic"), "private-key")
+            self.assertTrue(public["available"]["anthropic"])
+            self.assertNotIn("anthropic", public["live"])
+            self.assertEqual(public["text_provider"], "anthropic")
+            self.assertEqual(public["text"]["anthropic"], "claude-sonnet-5-6")
+
+    async def test_messages_with_structured_results_and_optional_stills(self):
+        worker = TextModel("anthropic", "claude-sonnet-5-6", "private-key")
+        for schema, expected in (
+            ("observation", {"observations": []}),
+            ("brief", {"markdown": "Test"}),
+            ("research", {"answer": "Test", "references": [1]}),
+        ):
+            images = {3: b"\x89PNGtest"} if schema == "observation" else None
+            response = {
+                "stop_reason": "end_turn",
+                "content": [
+                    {"type": "thinking", "thinking": "ignored"},
+                    {"type": "text", "text": json.dumps(expected)},
+                ],
+            }
+            with patch("live.workers._post_json", return_value=response) as post:
+                result = await worker.json("Instructions", {"x": 1}, images, schema=schema)
+            self.assertEqual(result, expected)
+            _, url, headers, body = post.await_args.args
+            self.assertEqual(url, "https://api.anthropic.com/v1/messages")
+            self.assertEqual(headers["x-api-key"], "private-key")
+            self.assertNotIn("private-key", str(body))
+            self.assertEqual(body["model"], worker.model)
+            self.assertEqual(body["system"], "Instructions")
+            self.assertEqual(body["output_config"]["format"]["schema"], SCHEMAS[schema])
+            content = body["messages"][0]["content"]
+            self.assertEqual(json.loads(content[0]["text"]), {"x": 1})
+            if images:
+                self.assertEqual(content[1]["text"], "Screen for speech part 3")
+                source = content[2]["source"]
+                self.assertEqual(source["media_type"], "image/png")
+                self.assertEqual(base64.b64decode(source["data"]), images[3])
+            else:
+                self.assertEqual(len(content), 1)
+
+    async def test_incomplete_response_is_rejected(self):
+        worker = TextModel("anthropic", "claude-sonnet-5-6", "private-key")
+        response = {"stop_reason": "max_tokens", "content": [{"type": "text", "text": "{}"}]}
+        with (
+            patch("live.workers._post_json", return_value=response),
+            self.assertRaisesRegex(ProviderError, "did not complete"),
+        ):
+            await worker.json("Instructions", {}, schema="research")
 
 
 class RuntimeTests(unittest.IsolatedAsyncioTestCase):
@@ -792,6 +873,92 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         conn.send.assert_awaited_once()
         self.assertTrue(conn.send.await_args.args[0]["is_error"])
         self.assertEqual(conn.send.await_args.args[0]["call_id"], "1")
+
+    async def test_live_delegation_gives_sonnet_context_and_tools(self):
+        source = self.root / "display.ts"
+        source.write_text("export const rows = selectedEntries; // visible selections")
+        history = self.root / "archive"
+        history.mkdir()
+        (history / "choice.md").write_text("The selections belong on the review screen.")
+        self.live.context = ProductContextIndex(
+            ContextConfig(code_paths=[source], milestone_paths=[history])
+        )
+        self.live.worker = TextModel("anthropic", "claude-sonnet-5-6", "fake")
+        provider = OpenAILive(self.live)
+        self.live.provider = provider
+        provider.socket = AsyncMock()
+        provider.ready = True
+        self.store.append_transcript("User", "The review screen shows several selections.")
+        await self.live.fragment("User", "How does that fit with our earlier decisions?")
+        self.assertEqual(provider.requested, -1)
+
+        def tool(name, identifier, **args):
+            return {"type": "tool_use", "name": name, "input": args, "id": identifier}
+
+        responses = [
+            {
+                "stop_reason": "tool_use",
+                "content": [
+                    {"type": "thinking", "thinking": "test", "signature": "preserve"},
+                    tool("search_sources", "a", scope="code", query="selections"),
+                    tool(
+                        "search_sources",
+                        "b",
+                        scope="milestones",
+                        query="selections",
+                        include_archived=True,
+                    ),
+                ],
+            },
+            {"stop_reason": "tool_use", "content": [tool("read_match", "c", reference=1)]},
+            {
+                "stop_reason": "end_turn",
+                "content": [
+                    {"type": "text", "text": '{"answer":"Supported.","references":[3,2,2,99,0]}'}
+                ],
+            },
+        ]
+        with patch("live.workers._post_json", side_effect=responses) as post:
+            await provider.event(
+                {
+                    "type": "session.delegation.created",
+                    "delegation": {"id": "delegated", "target": "client"},
+                }
+            )
+            await asyncio.gather(*self.live.bg_tasks)
+        self.assertEqual(post.await_count, 3)
+        body = post.await_args.args[3]
+        self.assertEqual(body["messages"][1]["content"][0]["signature"], "preserve")
+        payload = json.loads(body["messages"][0]["content"][0]["text"])
+        self.assertEqual(payload["selected_briefs"], {"product": "A small product brief."})
+        self.assertIn("review screen shows", body["messages"][0]["content"][0]["text"])
+        self.assertEqual([r["tool_use_id"] for r in body["messages"][2]["content"]], ["a", "b"])
+        result = self.live.retrievals[-1]["result"]
+        self.assertEqual(len(result["references"]), 2)
+        self.assertIn("display.ts", result["references"][0])
+        self.assertIn("archived", result["references"][1])
+        self.assertEqual(result["searches"][1]["archived"], 1)
+        self.assertIn("live_delegation", self.store.events_path.read_text())
+        self.assertNotIn("selectedEntries", self.store.events_path.read_text())
+        sent = json.loads(provider.socket.send.await_args.args[0])
+        self.assertEqual(sent["delegation_id"], "delegated")
+        self.assertIn("Supported.", sent["content"])
+        provider.closed.set()
+        self.live.worker = self.model
+
+    async def test_research_tools_stay_in_scope_and_stop_on_pause(self):
+        tools = ResearchTools(self.index, "baseline", lambda: not self.live.paused)
+        self.assertEqual(tools.scopes, ["baseline"])
+        calls = [
+            {"name": "search_sources", "input": {"scope": "code", "query": "selection"}, "id": "a"},
+            {"name": "read_match", "input": {"reference": 1, "path": "/tmp/outside"}, "id": "b"},
+        ]
+        self.assertEqual([r["content"] for r in await tools.run(calls)], ["[]", "[]"])
+        self.assertEqual(tools.evidence, [])
+        self.live.paused = True
+        with self.assertRaises(TimeoutError):
+            await tools.run(calls)
+        self.live.paused = False
 
     async def test_openai_sideband_replay_and_silent_results(self):
         provider = OpenAILive(self.live)

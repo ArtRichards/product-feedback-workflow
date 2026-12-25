@@ -39,7 +39,7 @@ async function initialise(settings) {
     config.products.map((name, i) => [i, name]),
     0,
   );
-  const names = { openai: "OpenAI", gemini: "Gemini", local: "Local" };
+  const names = { openai: "OpenAI", gemini: "Gemini", anthropic: "Anthropic" };
   const modelOptions = (key) =>
     Object.entries(config[key]).map(([id, model]) => [
       id,
@@ -47,7 +47,7 @@ async function initialise(settings) {
         ? key === "live"
           ? "Local walkthrough"
           : "Local · verbatim notes"
-        : names[id] + " · " + model,
+        : names[id] + " · " + model.replace(/^claude-sonnet-(\d+)-(\d+)$/, "Claude Sonnet $1.$2"),
     ]);
   options($("provider"), modelOptions("live"), config.provider);
   options($("textProvider"), modelOptions("text"), config.text_provider);
@@ -128,7 +128,11 @@ function useProfile(next, keep) {
     };
   }
   const counts = preview.stats.documents_by_scope;
-  if (!keep) scopes = new Set(Object.keys(counts).filter((k) => k !== "code" && k !== "tickets"));
+  if (!keep) {
+    scopes = new Set(
+      Object.keys(counts).filter((k) => k !== "tickets" && (k !== "code" || preview.include_code)),
+    );
+  }
   $("scopes").replaceChildren();
   for (const [k, name] of Object.entries(sourceNames)) {
     if (!counts[k]) continue;
@@ -380,7 +384,9 @@ function routing() {
       config.key_mismatch && missing.includes("openai")
         ? "OpenAI key mismatch. Set OPENAI_INTERVIEW_API_KEY in .env.local and restart. "
         : "Set " +
-          missing.map((p) => (p === "openai" ? "OPENAI_API_KEY" : "GEMINI_API_KEY")).join(" and ") +
+          missing.map((p) => p === "anthropic"
+            ? "ANTHROPIC_API_KEY or ANTHROPIC_KEY_FILE"
+            : p.toUpperCase() + "_API_KEY").join(" and ") +
           " and restart the launcher. ";
     warning.append(
       message,

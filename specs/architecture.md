@@ -3,7 +3,7 @@
 Lifecycle: active
 Role: sketch
 Project: live-interviewer
-Updated: 2026-12-21
+Updated: 2026-12-25
 
 Related:
 - implements: charter.md
@@ -71,4 +71,4 @@ Use the [Duplex guide](https://aistudio.google.com/docs/live-api/duplex) and [Li
 
 The entry points remain `scripts/start_live.sh` and `scripts/live_session.py`. The `scripts/live/` package owns profiles, local serving, session control, evidence coordination, workers and the two independent provider adapters. Its `ui/` directory contains the browser client and audio worklet. `scripts/live_context.py` indexes scoped sources and `scripts/live_store.py` writes the evidence. Prompts 8–11 cover voice, preparation, observation and research.
 
-Explicit spoken document requests also initiate a local lookup if no provider delegation arrives. Merge overlapping OpenAI requests for the same topic and let the operator see the evidence in Context even when no further speech is appropriate. File names in the [original sketch](live-interviewer-proposal.md) are illustrative.
+With Claude research, GPT-Live delegates spoken product questions. The application assembles the selected briefs, active note and recent speech. Claude can search the enabled collections and read surrounding lines by match number. Context shows the searches and citations even when the interviewer stays silent. Other text workers retain the explicit source request fallback when GPT-Live does not delegate. File names in the [original sketch](live-interviewer-proposal.md) are illustrative.

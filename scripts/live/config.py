@@ -10,7 +10,12 @@ from pathlib import Path
 
 DEFAULT_LIVE_MODEL = "gpt-live-1.2"
 GEMINI_LIVE = "gemini-live-duplex-1"
-TEXT_DEFAULTS = {"openai": "gpt-6-luna", "gemini": "gemini-4-carbon", "local": "local"}
+TEXT_DEFAULTS = {
+    "openai": "gpt-6-luna",
+    "gemini": "gemini-4-carbon",
+    "anthropic": "claude-sonnet-5-6",
+    "local": "local",
+}
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -113,6 +118,16 @@ class Settings:
     def __init__(self, args):
         self.env_file = Path(args.env_file).expanduser() if args.env_file else None
         values = {**(load_env_file(self.env_file) if self.env_file else {}), **os.environ}
+        self.anthropic_key = values.get("ANTHROPIC_API_KEY", "").strip()
+        key_file = values.get("ANTHROPIC_KEY_FILE", "").strip()
+        if key_file and not self.anthropic_key:
+            try:
+                self.anthropic_key = Path(key_file).expanduser().read_text(encoding="utf-8").strip()
+            except (OSError, UnicodeError, RuntimeError):
+                # An unavailable optional key must not block other providers.
+                self.anthropic_key = ""
+        if any(c.isspace() for c in self.anthropic_key):
+            self.anthropic_key = ""
         self.openai_key = (
             values.get("OPENAI_INTERVIEW_API_KEY") or values.get("OPENAI_API_KEY") or ""
         ).strip()
@@ -169,6 +184,7 @@ class Settings:
             "text_provider": self.text_provider or self.provider,
             "key_mismatch": self.key_mismatch,
             "available": {
+                "anthropic": bool(self.anthropic_key),
                 "gemini": self.has_google,
                 "openai": bool(self.openai_key),
                 "local": True,
@@ -178,6 +194,10 @@ class Settings:
     async def key(self, provider: str) -> str:
         if provider == "local":
             return ""
+        if provider == "anthropic":
+            if not self.anthropic_key:
+                raise ValueError("Check ANTHROPIC_API_KEY or ANTHROPIC_KEY_FILE and restart.")
+            return self.anthropic_key
         if provider == "openai":
             if self.key_mismatch:
                 raise ValueError(

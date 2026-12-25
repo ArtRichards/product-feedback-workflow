@@ -46,6 +46,7 @@ name. Avoid shell history, screenshots, logs and commits containing credentials.
 |---|---|---|
 | OpenAI (default) | `OPENAI_LIVE_MODEL` defaults to `gpt-live-1.2`. Browser WebRTC carries microphone and shared screen. A server-side connection handles transcripts and delegation. | `OPENAI_TEXT_MODEL` defaults to `gpt-6-luna` through the Responses API. |
 | Gemini | `GEMINI_LIVE_MODEL` defaults to `gemini-live-duplex-1`. The Python bridge relays PCM and screen frames. `--model gemini-4-live` selects the classic Bidi path. | `GEMINI_TEXT_MODEL` defaults to `gemini-4-carbon`. |
+| Anthropic | Text tasks only | `ANTHROPIC_TEXT_MODEL` defaults to `claude-sonnet-5-6` through the Messages API. |
 | Local | Typed feedback and local screenshots, no microphone or cloud service | Verbatim segments and indexed excerpts, no model calls |
 
 Use `OPENAI_API_KEY` for OpenAI. To isolate this tool from your normal account,
@@ -55,9 +56,26 @@ is a convenience and cannot verify billing arrangements. The app never copies
 Codex authentication tokens. [GPT‑Live usage](https://developers.openai.com/api/docs/models/gpt-live-1.2)
 and text requests can incur separate charges.
 
+For [Claude Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/overview),
+set `ANTHROPIC_KEY_FILE` to a protected file containing only the key and
+restart the launcher. A direct `ANTHROPIC_API_KEY` takes precedence.
+Choose **Anthropic · Claude Sonnet 5.6** under **Notes and research** or pass
+`--text-provider anthropic` alongside an OpenAI or Gemini live provider.
+Anthropic receives the selected brief context, speech text and relevant source
+excerpts for these tasks. Observation requests include stills only when enabled.
+The same selection controls **Write with** for brief generation.
+
+With GPT-Live and Claude, the server records native client delegations as
+`live_delegation` in the session event file. Each completed research lookup
+records search categories and match counts alongside the answer and references.
+Sonnet can make up to eight read-only calls in three rounds per lookup. It can
+search the selected collections and read surrounding lines by result number.
+During a manual lookup, choosing one category limits the tools to that category.
+The other text providers use the original single search.
+
 For Gemini use `GEMINI_API_KEY`, `GOOGLE_API_KEY` or `GEMINI_API_KEY_RESOURCE`
 with local gcloud access. Install `scripts/requirements.txt` for that SDK.
-`scripts/requirements-live.txt` suffices for OpenAI. Provider errors never
+`scripts/requirements-live.txt` suffices for OpenAI and Anthropic. Provider errors never
 cause a switch to another service. A Gemini instruction change can require
 reconnecting. The playback gate takes effect immediately.
 

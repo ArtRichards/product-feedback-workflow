@@ -133,6 +133,9 @@ class OpenAILive:
             delegation = event["delegation"]
             if delegation["target"] == "client":
                 identifier = delegation["id"]
+                session.store.record_event(
+                    "live_delegation", {"connection": session.connection, "topic": session.revision}
+                )
                 # Cancel an automatic spoken acknowledgement while the worker runs.
                 await self.append("thinking", "", identifier)
                 self.request(identifier)
@@ -167,6 +170,10 @@ class OpenAILive:
         if not question or session.provider is not self:
             return
         scope = research_scope(question) or "all"
+        # A delegated research agent chooses its own collections. A transcript
+        # fragment mentioning one source must not narrow a multi-source request.
+        if session.tool_research and scope != "session":
+            scope = "all"
         result = await session.lookup(question, scope)
         if (
             session.provider is not self

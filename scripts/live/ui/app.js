@@ -142,7 +142,7 @@ function updateCall(state) {
     options(
       $("queryScope"),
       [
-        ["all", "Selected documents"],
+        ["all", state.text_provider === "anthropic" ? "All selected sources" : "Selected documents"],
         ...state.context_stats.selected_scopes.map((k) => [k, sourceNames[k]]),
       ],
       "all",

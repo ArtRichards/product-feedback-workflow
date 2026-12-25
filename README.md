@@ -308,7 +308,9 @@ or `--session-brief-file` during preparation.
   proposals. Supply reviewed Markdown via `--product-brief-file` or
   `--session-brief-file` to resolve conflicts or persist custom text.
 - Research permissions are separate from brief inclusion. Select the local
-  sources to search during a call. Prior feedback and code start unchecked.
+  sources to search during a call. Prior feedback and code start unchecked by
+  default. Set `"include_code": true` in a trusted private manifest to preselect
+  **Source code**. Review the selection before starting each interview.
   Matching excerpts can be sent to a selected text model. Unchecking a search
   source does not remove material already quoted in a brief.
 
@@ -319,6 +321,15 @@ Choose OpenAI GPT‑Live‑1.2, Gemini or a local walkthrough. The notes and res
 model is independently selectable. The local option stores transcript segments
 as notes and searches locally. A text model can separate issues, record decisions
 and update earlier observations. Sending stills to this worker is opt-in.
+
+When you describe a particular field, the interviewer treats it as an example
+of the surrounding workflow. You can ask “Why can’t I pick one?” without naming
+the sources. With GPT-Live and Claude Sonnet, the live model delegates the
+question and Sonnet uses the selected briefs, short recent speech fragments
+and active note to search the enabled sources. Its default guidance is to check
+the shared behavior and the specific example in current code and past milestones.
+Under **Context**, expand **Sources checked** to see which searches ran.
+The citations identify the excerpts used in the answer.
 
 **Feedback capture** and **Quiet** are the defaults. Change the role or how
 much the interviewer speaks in your own words, such as “let's do a design

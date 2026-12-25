@@ -104,6 +104,14 @@ function renderActivity() {
         el("p", item.result.answer),
         el("p", item.result.references.join(" · "), "small muted"),
       );
+      if (item.result.searches?.length) {
+        const searches = item.result.searches.map((s) => {
+          const label = s.tool === "read_match" ? "Read surrounding lines" : sourceNames[s.scope] || "Search";
+          const count = s.matches === 1 ? "1 match" : s.matches + " matches";
+          return label + " · " + count + (s.archived ? " (" + s.archived + " archived)" : "");
+        });
+        row.append(details("Sources checked", searches.join("\n")));
+      }
       content.append(row);
     }
   } else {

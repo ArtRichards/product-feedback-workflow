@@ -3,7 +3,7 @@
 Lifecycle: active
 Role: plan
 Project: live-interviewer
-Updated: 2026-12-21
+Updated: 2026-12-25
 
 ## Data sources and limits
 
@@ -16,7 +16,7 @@ The private `live-context.json` manifest defines the product and available roots
 | 3 — Working memory | Current task and view, active note ID, confirmed decisions, latest correction and open question | 200–400 tokens | Local checkpoint per session |
 | 4 — Research | Relevant baseline, foundations, active specs, documentation, earlier reports or code | 100–250 tokens per answer initially | Local index and source references |
 
-An absent session objective remains unknown or uses a clearly labelled general walkthrough. The research worker starts with active sources for the selected project and build. Prefer one or two distinct excerpts centred on the match with source, location, date and status. Query archives or code only when relevant and permitted. Return uncertainty when the evidence is weak. Keep document lists, unrelated historical results and raw tool output outside the voice prompt.
+An absent session objective remains unknown or uses a clearly labelled general walkthrough. The research worker starts with active sources for the selected project and build. Claude checks the broader interaction and the specific example against selected code and milestone history by default. It can make up to eight read-only calls over three rounds. Each search returns up to five matches with source, location, date and archive status. Other workers receive up to two excerpts per lookup. A private manifest can preselect code with `include_code`. Operators can deselect it before starting. Return uncertainty when the evidence is weak. Keep document lists, unrelated historical results and raw tool output outside the voice prompt.
 
 ## One preparation path
 
