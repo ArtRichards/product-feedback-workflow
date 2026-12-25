@@ -106,6 +106,8 @@ _CANCEL = re.compile(
 # In particular, "your feedback" is also the name of a common UI control.
 _DIRECT = re.compile(
     _FILLER + r"(?:"
+    r"(?:(?:can|could|would|will) you (?:please )?)?(?:check|verify|look at|inspect|search) "
+    r".{1,160}?\band (?:please )?(?:tell me|show me|explain|help me understand)|"
     r"(?:what|how|why|where|which|who|when) (?:do|would|did|can|could|should|will|are|were|have|might) you \w+|"
     r"(?:what(?:'s| is| are| was)|i'd like|i want|i need|i would like) your (?:opinion|take|thoughts|advice|view|verdict)|"
     r"(?:(?:can|could|would|will) you (?:please )?)?(?:tell me|give me|remind me|ask me|help me|show me|"

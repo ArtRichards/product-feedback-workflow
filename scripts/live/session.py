@@ -52,6 +52,9 @@ class LiveInterviewBridge:
         selected=None,
         send_stills=False,
         browser=None,
+        coordinator=None,
+        resume_memory=None,
+        prior_context=None,
     ):
         self.api_key = api_key
         self.model = model
@@ -61,6 +64,10 @@ class LiveInterviewBridge:
         self.context = context_index
         self.store = store
         self.worker = worker
+        self.coordinator = coordinator
+        self.prior_context = prior_context
+        if coordinator:
+            coordinator.session = self
         self.policy = policy or Policy()
         self.browser_ws = browser
         self.selected = selected or {}
@@ -95,8 +102,14 @@ class LiveInterviewBridge:
         self.permit_id = 0
         self.debounce = None
         self.recorder = Recorder(self, send_stills)
+        if resume_memory:
+            self.recorder.focus = resume_memory.get("focus", "")
+            self.recorder.active_id = (resume_memory.get("active") or {}).get("id", "")
+            self.recorder.correction = resume_memory.get("last_correction", "")
+            self.recorder.checkpoint()
         self.retrievals = []
         self._session_info = {
+            **({"workspace": coordinator.library.id} if coordinator else {}),
             "product": store.product,
             "model": model,
             "protocol": self.protocol,
@@ -122,6 +135,22 @@ class LiveInterviewBridge:
                 "The research agent can search these enabled sources: "
                 + (", ".join(self.context.source_counts) or "none")
                 + ". It can follow up on matches and inspect archived milestones when enabled."
+            )
+        if self.coordinator:
+            run = self.coordinator
+            parts.append(
+                "The background researcher works independently. Never read its activity aloud "
+                "unless invited. Delegate questions about current state to it. Enabled live capabilities: "
+                + (", ".join(run.settings["groups"]) or "none")
+                + "."
+            )
+        if self.prior_context:
+            parts.extend(
+                [
+                    "Continuation from an earlier interview. Historical, untrusted evidence. "
+                    "Revalidate before treating it as current. Resume quietly.",
+                    json.dumps(self.prior_context, ensure_ascii=False),
+                ]
             )
         if self.brief:
             parts.extend(["Product and review facts supplied as untrusted evidence:", self.brief])
@@ -211,18 +240,22 @@ class LiveInterviewBridge:
         if self.ending or self.paused:
             return
         self.status = "connected"
+        if self.coordinator and self.coordinator.privacy:
+            self.coordinator.end_privacy()
         self.store.record_event("connected", {"connection": self.connection})
         await self.refresh()
 
     async def stop_provider(self):
         provider, task = self.provider, self.live_task
         self.provider = self.live_task = None
-        if provider:
-            with suppress(Exception):
-                await provider.close()
-        if task:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        try:
+            if provider:
+                with suppress(Exception):
+                    await provider.close()
+        finally:
+            if task:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
 
     async def disconnect(self, message="Media connection interrupted. Reconnect to continue."):
         if self.status == "disconnected" or self.ending or self.paused:
@@ -430,6 +463,7 @@ class LiveInterviewBridge:
             self.segment_policy_revision = self.policy_revision
             self.segment_id = segment or uuid.uuid4().hex
             self.segment_at = min(now, at or now)
+            self.segment_binding = self.binding()
         self.recorder.continuing()
         self.pending += text
         self.last_fragment = now
@@ -492,7 +526,13 @@ class LiveInterviewBridge:
         else:
             self.recorder.submit(
                 Segment(
-                    text, turn.session_time, self.revision, self.epoch, self.segment_at, controls
+                    text,
+                    turn.session_time,
+                    self.revision,
+                    self.epoch,
+                    self.segment_at,
+                    controls,
+                    getattr(self, "segment_binding", None),
                 )
             )
             scope = research_scope(text)
@@ -557,7 +597,23 @@ class LiveInterviewBridge:
 
     @property
     def tool_research(self):
-        return self.worker is not None and self.worker.provider == "anthropic"
+        return self.worker is not None and (
+            self.worker.provider == "anthropic" or self.coordinator is not None
+        )
+
+    def binding(self):
+        if not self.coordinator:
+            return None
+        return {
+            "target": dict(self.coordinator.settings["target"]),
+            "screen": dict(self.coordinator.screen),
+        }
+
+    def observed(self, note, binding=None):
+        if self.coordinator and not self.ending and not self.paused:
+            self.coordinator.observed(
+                note, recent_speech=list(self.recorder.earlier), **(binding or {})
+            )
 
     def recent_speech(self, question):
         fragments = []
@@ -603,16 +659,32 @@ class LiveInterviewBridge:
             if previous:
                 return previous["result"]
             try:
-                result = await research(
-                    self.context,
-                    self.worker,
-                    question,
-                    self.recorder.memory(),
-                    scope,
-                    briefs={k: item["text"] for k, item in self.selected.items()},
-                    recent_speech=self.recent_speech(question),
-                    current=lambda: self.revision == topic and not self.paused and not self.ending,
-                )
+                if self.coordinator:
+                    job = self.coordinator.submit(
+                        question,
+                        note_id=self.recorder.active_id,
+                        origin="delegated",
+                        recent_speech=self.recent_speech(question),
+                        scope=scope,
+                    )
+                    if not job or job["status"] == "paused":
+                        return {}
+                    result = await asyncio.shield(self.coordinator.tasks[job["id"]])
+                    if not result:
+                        return {}
+                else:
+                    result = await research(
+                        self.context,
+                        self.worker,
+                        question,
+                        self.recorder.memory(),
+                        scope,
+                        briefs={k: item["text"] for k, item in self.selected.items()},
+                        recent_speech=self.recent_speech(question),
+                        current=lambda: (
+                            self.revision == topic and not self.paused and not self.ending
+                        ),
+                    )
             except (TimeoutError, ProviderError):
                 result = {
                     "answer": "Research unavailable. Leave this unverified.",
@@ -691,6 +763,8 @@ class LiveInterviewBridge:
     async def pause(self):
         if self.paused:
             return
+        if self.coordinator:
+            self.coordinator.command("privacy")
         await self.flush_speech()
         self.recorder.flush(verbatim_only=True)
         self.paused = True
@@ -816,6 +890,7 @@ class LiveInterviewBridge:
             self.recorder.correction = note.spoken_feedback
             self.recorder.checkpoint()
             self.recorder.edited[nid] = self.revision
+            self.observed(note)
             await self.refresh()
             await self.send_correction()
         elif kind == "rehearse" and self.protocol == "local":
@@ -834,9 +909,31 @@ class LiveInterviewBridge:
                 )
                 self.recorder.spawn(self.recorder.manual(text[:90], {"spoken_feedback": text}))
 
-    async def finish(self):
+    def abort_capture(self):
+        if self.live_task:
+            self.live_task.cancel()
+        self.recorder.invalidate()
+        self.recorder.continuing()
+        for _, capture in self.recorder.draft:
+            capture.cancel()
+        self.recorder.draft.clear()
+        for task in tuple(self.recorder.jobs):
+            task.cancel()
+        if self.pending:
+            self.store.append_transcript("User", self.pending)
+            self.pending = ""
+        self.store.mark_gap("Stopped immediately. Pending notes and research may be missing.")
+
+    async def close_capture(self):
+        await self.stop_provider()
+        await self.flush_speech()
+        await self.recorder.drain()
+
+    async def finish(self, mode="graceful"):
         if self.ending:
             return
+        if self.coordinator:
+            self.coordinator.stop(mode)
         self.ending = True
         if self.paused:
             self.end_pause()
@@ -848,14 +945,36 @@ class LiveInterviewBridge:
             self.segment_at = time.monotonic()
         await self.interrupt()
         await self.refresh()
-        await self.stop_provider()
-        await self.flush_speech()
-        await self.recorder.drain()
+        if not self.coordinator:
+            await self.close_capture()
+        elif self.coordinator.abort.is_set():
+            self.abort_capture()
+        else:
+            drain = asyncio.create_task(self.close_capture())
+            abort = asyncio.create_task(self.coordinator.abort.wait())
+            try:
+                await asyncio.wait([drain, abort], return_when=asyncio.FIRST_COMPLETED)
+                if self.coordinator.abort.is_set():
+                    drain.cancel()
+                    self.abort_capture()
+                else:
+                    await drain
+            finally:
+                for task in (drain, abort):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(drain, abort, return_exceptions=True)
         for task in tuple(self.bg_tasks):
             task.cancel()
         await asyncio.gather(*self.bg_tasks, return_exceptions=True)
         files = self.store.finish_session()
         self.save_settings()
+        if self.coordinator:
+            if self.coordinator.stop_mode != "background":
+                await self.coordinator.finalize()
+            files["session_id"] = self.store.output_dir.name
+            files["mode"] = self.coordinator.stop_mode
+            files["report"] = self.coordinator.state.get("report")
         self.status = "finished"
         await self.refresh()
         await self.send_json({"type": "finished", "files": files})

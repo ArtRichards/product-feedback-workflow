@@ -76,7 +76,14 @@ to review. Keep the existing source material private.
 3. Use `live-notes.json` and `live-events.jsonl` to resolve revisions and timestamps
    when necessary. Relate each session-local V identifier to its final finding.
    A prior FB identifier is only meaningful alongside its original report.
-4. Continue to Phase 2 with a conventional model. Apply Prompts 1, 2 and 4.
+4. If present, read `run.json`, `investigations.json` and the relevant
+   `investigations/<ID>/evidence.jsonl` entries. Use `activity.jsonl` to
+   distinguish plans from completed experiments, check cleanup and identify
+   unresolved operations. Compare the deployment revision to the source used.
+   Treat a test fixture as evidence of a mechanism only. Check the original
+   evidence before adopting suggestions from a versioned working report.
+   Keep the private action log and raw case records outside the deliverable.
+5. Continue to Phase 2 with a conventional model. Apply Prompts 1, 2 and 4.
    Include Prompt 3 only when requested. Preserve who suggested a change,
    separate observed and expected behaviour, and use approved sources for
    post-session verification. Produce the single Markdown report.

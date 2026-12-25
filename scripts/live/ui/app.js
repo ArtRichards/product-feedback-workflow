@@ -16,10 +16,13 @@ import {
 import { send, rpc, listen } from "./channel.js";
 import { initialise, routing, busy, loading, choices, readyToStart } from "./setup.js";
 import { setActivity, addStill, addTranscript } from "./activity.js";
+import { progress, setTools, privacy, endMenu } from "./investigations.js";
+import { wrapup } from "./history.js";
 
 let call,
   live = false,
   speaking = false,
+  offset = 0,
   askTimer,
   startTime = 0;
 const media = new Media(send, notify, sync, held);
@@ -29,6 +32,16 @@ async function eventReceived(msg) {
   switch (msg.type) {
     case "hello":
       return initialise(msg);
+    case "restored":
+      offset = msg.elapsed.split(":").reduce((n, part) => n * 60 + Number(part), 0) * 1000;
+      msg.transcript.forEach(addTranscript);
+      break;
+    case "tools":
+      setTools(msg.tools);
+      break;
+    case "investigations":
+      progress(msg.data);
+      break;
     case "error":
     case "notice":
       show("banner", msg.message);
@@ -136,14 +149,16 @@ function updateCall(state) {
   call = state;
   if (!live) {
     live = true;
-    startTime = Date.parse(state.started_utc);
+    startTime = Date.now() - offset;
     $("controlsLive").append($("controls"));
     $("mini").hidden = !("documentPictureInPicture" in window);
     options(
       $("queryScope"),
       [
-        ["all", state.text_provider === "anthropic" ? "All selected sources" : "Selected documents"],
+        ["all", "All selected sources"],
         ...state.context_stats.selected_scopes.map((k) => [k, sourceNames[k]]),
+        ...(choices().investigations.memory ? [["memory", "Previous sessions"]] : []),
+        ...(choices().investigations.groups.length ? [["live", "Live environment"]] : []),
       ],
       "all",
     );
@@ -152,17 +167,23 @@ function updateCall(state) {
   }
   $("callProduct").textContent =
     state.product + " · " + (state.protocol === "local" ? "Local walkthrough" : state.model);
-  $("focus").textContent = state.memory.focus || $("objective").value.trim() || "Product walkthrough";
+  $("focus").textContent =
+    state.memory.focus || $("objective").value.trim() || "Product walkthrough";
   $("mode").value = state.settings.mode;
   $("frequency").value = state.settings.frequency;
   if (state.status === "connected") {
     media.active = true;
     media.configure(state.settings.frequency);
+  } else if (state.status === "saving") {
+    // The operator may have ended capture from another terminal.
+    media.stopCapture();
+    speaking = false;
   } else if (["disconnected", "paused", "finished"].includes(state.status)) {
     media.stop();
     speaking = false;
   }
   sync();
+  privacy(state.status === "paused");
   setActivity(state);
 }
 function rename(id, name, symbol) {
@@ -180,6 +201,7 @@ function sync(active) {
     ready = status === "connected",
     paused = status === "paused",
     local = call.protocol === "local";
+  if (paused && $("dialog").open) close();
   const label = {
     connecting: "Connecting",
     connected: local
@@ -202,7 +224,11 @@ function sync(active) {
   $("status").className = "status " + (ready ? "ready" : paused ? "paused" : "");
   $("screen").hidden = !media.sharing;
   $("placeholder").hidden = media.sharing;
-  $("screenTitle").textContent = paused ? "Capture paused" : ready ? "No screen shared" : label[status];
+  $("screenTitle").textContent = paused
+    ? "Capture paused"
+    : ready
+      ? "No screen shared"
+      : label[status];
   $("screenHint").textContent = paused
     ? "Resume to reconnect and share a new screen."
     : ready
@@ -215,6 +241,8 @@ function sync(active) {
   $("pause").hidden = ["disconnected", "saving", "finished"].includes(status);
   $("retry").hidden = status !== "disconnected";
   $("finish").disabled = status === "saving" || status === "finished";
+  $("endMenu").disabled = $("finish").disabled;
+  $("stopNow").disabled = status === "finished";
   for (const id of ["ask", "listen", "share", "mic"]) $(id).disabled = !ready;
   $("still").disabled = !media.sharing || !ready;
   $("listen").setAttribute("aria-pressed", String(call.settings.frequency === "listen"));
@@ -293,12 +321,18 @@ $("pause").onclick = () =>
       $("pause").disabled = false;
     }
   });
-$("finish").onclick = () =>
-  run(async () => {
-    $("finish").disabled = true;
+function end(mode) {
+  return run(async () => {
     media.stopCapture();
-    await rpc("finish");
+    $("finish").disabled = $("endMenu").disabled = true;
+    if (mode === "now") $("stopNow").disabled = true;
+    await rpc("finish", { mode });
   });
+}
+$("endMenu").onclick = () => endMenu(end);
+$("finish").onclick = () => end("graceful");
+$("stopNow").title = "Cancel immediately without a new report";
+$("stopNow").onclick = () => end("now");
 document.addEventListener("keydown", (event) => {
   if (!live || !event.altKey || event.repeat || $("dialog").open) return;
   const id = { a: "ask", p: "pause", l: "listen", r: "replay" }[event.key.toLowerCase()];
@@ -324,6 +358,7 @@ function complete(files) {
     $("elapsed").textContent;
   show("limitations", call.limitations.join("\n"));
   $("directory").textContent = call.output_dir;
+  if (files.session_id) run(() => wrapup(files.session_id));
   const copy = (text) =>
     run(async () => {
       await navigator.clipboard.writeText(text);
@@ -380,7 +415,11 @@ $("mini").onclick = () =>
     counts.id = "counts";
     top.append(status, timer);
     doc.body.append(top, counts);
-    for (const ids of [["mic", "still", "finish"], ["ask", "listen", "pause", "retry"], ["replay"]]) {
+    for (const ids of [
+      ["mic", "still", "endMenu"],
+      ["ask", "listen", "pause", "retry"],
+      ["replay", "stopNow"],
+    ]) {
       const bar = el("div", "", "bar");
       for (const id of ids) {
         const button = btn($(id).textContent, () => $(id).click());

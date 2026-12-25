@@ -3,11 +3,11 @@
 Lifecycle: active
 Role: charter
 Project: live-interviewer
-Updated: 2026-12-21
+Updated: 2026-12-25
 
 ## What we are building
 
-A product owner shares a browser window and talks through a workflow at their own pace. The interviewer understands the business and the job the user is trying to do. It listens through pauses, records what happened, and asks one useful question when the answer would change how the feedback is understood. A separate observer continues taking notes even if the interviewer never speaks.
+A product owner shares a browser window and talks through a workflow at their own pace. The interviewer understands the business and the job the user is trying to do. It listens through pauses, records what happened, and asks one useful question when the answer would change how the feedback is understood. A separate observer continues taking notes even if the interviewer never speaks. The researcher can investigate an example in its wider workflow. The operator can see each action, stop research independently of speech and continue a previous review.
 
 ## Why
 
@@ -19,4 +19,4 @@ In a representative walkthrough the operator can navigate for 60 seconds, pause 
 
 ## Non-goals
 
-Leave final prioritisation, duplicate resolution, implementation diagnosis and report writing to the later feedback workflow. The interviewer has no authority to alter the product or publish tickets.
+The interview does not authorize changes to the demonstrated record or production, commits, deployments or publication. Experiments require an explicitly configured isolated environment. The local report preserves evidence and proposed changes. Final prioritisation, duplicate resolution and any editorial report remain separate decisions.

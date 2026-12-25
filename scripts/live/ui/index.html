@@ -20,6 +20,7 @@
           Live interviewer
         </div>
         <span class="spacer"></span>
+        <button id="history" class="secondary" data-icon="history" hidden>Sessions</button>
         <span id="host" class="status" role="status">Connecting</span>
         <button
           id="help"
@@ -33,11 +34,54 @@
 
     <main class="wrap">
       <div id="banner" role="alert" hidden></div>
+      <section id="library" hidden>
+        <div class="intro row">
+          <div>
+            <h1>Session history</h1>
+            <p id="libraryTitle"></p>
+          </div>
+          <span class="spacer"></span>
+          <button id="backSetup" class="primary" data-icon="arrow">Back to setup</button>
+        </div>
+        <div class="historyLayout">
+          <aside class="panel">
+            <div class="row heading">
+              <h2>Interviews</h2>
+              <span class="spacer"></span>
+              <button
+                id="reloadHistory"
+                class="icon"
+                data-icon="refresh"
+                aria-label="Refresh history"
+              ></button>
+            </div>
+            <form id="memorySearch" class="row">
+              <input
+                id="memoryTerm"
+                type="search"
+                maxlength="250"
+                required
+                aria-label="Search past notes and decisions"
+                placeholder="Search past notes…"
+              />
+              <button
+                type="submit"
+                class="icon"
+                data-icon="search"
+                aria-label="Search product memory"
+              ></button>
+            </form>
+            <div id="sessionList"></div>
+          </aside>
+          <section class="panel" id="sessionDetail" aria-label="Session details"></section>
+        </div>
+      </section>
       <section id="prep" hidden>
         <div class="intro">
           <h1>Prepare your interview</h1>
           <p>Choose what the interviewer knows and when it should speak.</p>
         </div>
+        <div id="continuation" class="hint" hidden></div>
         <div class="layout">
           <div class="stack">
             <section class="panel">
@@ -90,9 +134,60 @@
                 <span class="spacer"></span><span class="muted small" id="sourceCount"></span>
               </div>
               <p class="small muted">
-                Only matching excerpts from checked sources can be used during a lookup.
+                Search these sources for the wider workflow as well as the specific example.
               </p>
               <div id="scopes" class="scopeGrid"></div>
+              <div id="memoryChoice"></div>
+              <div id="connections" hidden>
+                <div class="rule"></div>
+                <label>Live environment<select id="environment"></select></label>
+                <div id="capabilities"></div>
+                <label id="targetRow" hidden
+                  >Record to follow <span class="optional">Optional</span>
+                  <input id="target" maxlength="1024" autocomplete="off" />
+                </label>
+                <p id="targetHint" class="small muted"></p>
+              </div>
+              <div class="rule"></div>
+              <label class="check"
+                ><input id="automatic" type="checkbox" checked />Investigate feedback
+                automatically</label
+              >
+              <p class="small muted">
+                Research stays silent in Listen only. You can also investigate a note manually.
+              </p>
+              <label class="check" id="notifyLabel"
+                ><input id="notifyDone" type="checkbox" />Notify this desktop when background work
+                ends</label
+              >
+              <details id="limits">
+                <summary>Investigation limits</summary>
+                <div class="triple">
+                  <label
+                    >Background minutes<input
+                      id="minutes"
+                      type="number"
+                      min="1"
+                      max="180"
+                      value="20"
+                  /></label>
+                  <label
+                    >Research requests<input
+                      id="requests"
+                      type="number"
+                      min="1"
+                      max="300"
+                      value="40"
+                  /></label>
+                  <label
+                    >Isolated tests<input id="experiments" type="number" min="0" max="20" value="3"
+                  /></label>
+                </div>
+                <p class="small muted">
+                  Each launch has its own budget. A research request is one model call. Voice and
+                  note capture are separate. Set isolated tests to zero for read-only access.
+                </p>
+              </details>
             </section>
           </div>
 
@@ -124,6 +219,7 @@
             </div>
             <div class="rule"></div>
             <div id="routing" class="small muted"></div>
+            <div id="access" class="small" hidden></div>
             <div id="missing" class="callout" hidden></div>
             <button id="start" class="primary big" disabled>
               Start interview <span data-icon="arrow"></span>
@@ -143,11 +239,22 @@
           <span class="status" id="status" aria-live="polite"></span>
           <time id="elapsed">00:00:00</time>
           <button id="mini" data-icon="mini" hidden title="Keep controls on top">Mini panel</button>
-          <button id="finish" class="danger" data-icon="stop">End &amp; save</button>
+          <button id="endMenu" class="secondary" data-icon="stop">End interview</button>
+          <button id="stopNow" class="danger">Stop now</button>
+        </div>
+        <div id="researchStrip" class="row" hidden>
+          <span class="pulse"></span>
+          <button id="linkedRecord" class="link" hidden></button>
+          <span id="currentAction" role="status"></span>
+          <button id="cancelPlan" class="danger secondary" hidden>Cancel experiment</button>
+          <span class="spacer"></span>
+          <button id="showInvestigations" class="link">View activity</button>
+          <button id="holdResearch" class="secondary">Pause research</button>
         </div>
         <div class="row hint" id="reconfigure" hidden>
           <span
-            >Playback updated. Gemini needs a new connection to apply the changed instructions.</span
+            >Playback updated. Gemini needs a new connection to apply the changed
+            instructions.</span
           >
           <button id="applySettings" class="secondary">Reconnect now</button>
         </div>
@@ -185,12 +292,18 @@
 
           <section class="panel journal">
             <nav id="tabs" aria-label="Interview activity">
-              <button data-view="notes" aria-pressed="true">Notes <span id="noteCount">0</span></button>
+              <button data-view="notes" aria-pressed="true">
+                Notes <span id="noteCount">0</span>
+              </button>
               <button data-view="questions">Questions <span id="qCount">0</span></button>
               <button data-view="transcript">Transcript</button>
               <button data-view="context">Context</button>
+              <button data-view="research">
+                Investigations <span id="investigationCount">0</span>
+              </button>
             </nav>
             <div id="activity"></div>
+            <div id="investigationPanel" hidden></div>
             <form id="entry">
               <label id="scopeLabel" hidden>Search in<select id="queryScope"></select></label>
               <label for="text" id="entryLabel">Quick note</label>
@@ -213,21 +326,29 @@
           </section>
         </div>
         <p class="small muted" id="liveRouting"></p>
+        <div class="bar finishBar">
+          <button id="finish" class="secondary">Stop gracefully</button>
+          <span class="small muted"
+            >End capture and research. Write a report from saved evidence.</span
+          >
+        </div>
       </section>
 
       <section id="complete" class="panel complete" hidden>
         <span class="success" data-icon="check"></span>
-        <h1>Interview saved</h1>
+        <h1 id="completeTitle">Interview saved</h1>
         <p id="summary"></p>
         <p id="limitations" class="callout" hidden></p>
         <div class="path">
           <code id="directory"></code
-          ><button class="icon" id="copyPath" data-icon="copy" aria-label="Copy folder path"></button>
+          ><button
+            class="icon"
+            id="copyPath"
+            data-icon="copy"
+            aria-label="Copy folder path"
+          ></button>
         </div>
-        <p class="muted">
-          Your transcript, observations, decisions and frames are saved locally. Run the product
-          feedback workflow whenever you’re ready to analyse them.
-        </p>
+        <div id="wrapup"></div>
         <div class="bar">
           <button id="handoff" data-icon="copy">Copy analysis prompt</button
           ><button id="another" class="primary">Prepare another interview</button>

@@ -20,8 +20,8 @@ use_env=1
 for arg in "$@"; do
   case "$arg" in
     --no-open) open=0; continue ;;
-    --check-context|-h|--help) open=0; use_env=0 ;;
-    --prepare) open=0 ;;
+    --check-context|--sessions|--status|--status=*|--activity|--activity=*|--stop|--stop=*|--report|--report=*|-h|--help) open=0; use_env=0 ;;
+    --prepare|--research-only|--research-only=*) open=0 ;;
     --env-file|--env-file=*) use_env=0 ;;
   esac
   args+=("$arg")

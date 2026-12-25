@@ -32,6 +32,7 @@ class Segment:
     epoch: int
     started: float = 0.0
     policy_revision: int = 0
+    binding: dict | None = None
 
 
 class Recorder:
@@ -155,6 +156,7 @@ class Recorder:
         note = self.store.log_feedback_note(title=title, **fields)
         self.active_id = note.note_id
         self.checkpoint()
+        self.session.observed(note, self.session.binding())
         await self.session.refresh()
         image = await self.frame() if capture else None
         filename = self.attach(note.note_id, image) if image else None
@@ -205,6 +207,7 @@ class Recorder:
             parts[-1].epoch,
             parts[0].started,
             parts[0].policy_revision,
+            parts[0].binding,
         )
         if verbatim_only or len(self.jobs) >= 12:
             for task in captures:
@@ -328,6 +331,7 @@ class Recorder:
                     self.store.update_feedback_note(
                         self.active_id, still_filename=filenames[number]
                     )
+            self.session.observed(self.store.notes[self.active_id], evidence.binding)
         choice = result.get("decision")
         if isinstance(choice, str) and choice.strip():
             self.store.record_decision(

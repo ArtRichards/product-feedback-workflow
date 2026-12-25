@@ -3,7 +3,7 @@
 Lifecycle: active
 Role: log
 Project: live-interviewer
-Updated: 2026-12-21
+Updated: 2026-12-25
 
 ## 2026-12-21 — Provider verification
 
@@ -26,6 +26,12 @@ Offline replay and Chromium with synthetic media cover held playback, late permi
 - **Risk** — Laptop speakers without echo cancellation may interrupt replies. Use Listen only when the speaker wants to explicitly invite replies.
 - **Owner** — Integration maintainer.
 - **Status** — Open.
+
+## 2026-12-25 — Live delegation and playback
+
+A synthetic purchasing walkthrough exercised GPT-Live voice with Claude as the independent text worker. A spoken observation queued an investigation. A separate direct request produced a native delegation. Both used the fictional order, source code, documentation and archived decision. The first run exposed a missed compound invitation and a spoken acknowledgement that consumed playback permission.
+
+The client now requests an 800 ms acknowledgement delay, sends the silent context update immediately and records whether the result returned as commentary or silent context. The repeat call spoke the correct selected price. The test stopped during the explanation. The transcript marked interruption and the full research result remained in the local report. This verifies the scripted interaction. Provider timing across other devices and languages remains variable.
 
 ## Entry format
 

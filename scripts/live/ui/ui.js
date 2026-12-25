@@ -1,5 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const drawings = {
+  history: "M3 11a9 9 0 1 1 2.4 7M3 4v7h7m2-4v5l3 2",
   mini: "M3 4h18v16H3zM12 12h6v5h-6z",
   help: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4 3c-1 .4-1 1-1 2M12 17h.01",
   target: "M21 12a9 9 0 1 1-9-9m4 9a4 4 0 1 1-4-4m0 4 6-6m0 0V2l4 4h-4",
@@ -71,7 +72,8 @@ function show(id, text) {
   $(id).hidden = !text;
 }
 function page(id) {
-  for (const name of ["prep", "interview", "complete"]) $(name).hidden = name !== id;
+  for (const name of ["prep", "interview", "complete", "library"]) $(name).hidden = name !== id;
+  $("history").hidden = id !== "prep";
   window.scrollTo(0, 0);
 }
 let toastTimer;
@@ -123,7 +125,7 @@ $("help").onclick = () =>
     ),
     el(
       "p",
-      "Privacy pause stops capture and disconnects the live model. Resume and share a new screen when you’re ready. Microphone mute alone keeps your screen shared.",
+      "Privacy pause stops capture, research and new actions. Resume and share a new screen when you’re ready. Pause research keeps the conversation going.",
     ),
     el(
       "p",
@@ -143,6 +145,8 @@ const sourceNames = {
   docs: "Documentation",
   tickets: "Prior feedback",
   code: "Source code",
+  live: "Live environment",
+  memory: "Previous sessions",
 };
 export {
   $,

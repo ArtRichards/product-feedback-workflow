@@ -16,7 +16,7 @@ The private `live-context.json` manifest defines the product and available roots
 | 3 — Working memory | Current task and view, active note ID, confirmed decisions, latest correction and open question | 200–400 tokens | Local checkpoint per session |
 | 4 — Research | Relevant baseline, foundations, active specs, documentation, earlier reports or code | 100–250 tokens per answer initially | Local index and source references |
 
-An absent session objective remains unknown or uses a clearly labelled general walkthrough. The research worker starts with active sources for the selected project and build. Claude checks the broader interaction and the specific example against selected code and milestone history by default. It can make up to eight read-only calls over three rounds. Each search returns up to five matches with source, location, date and archive status. Other workers receive up to two excerpts per lookup. A private manifest can preselect code with `include_code`. Operators can deselect it before starting. Return uncertainty when the evidence is weak. Keep document lists, unrelated historical results and raw tool output outside the voice prompt.
+An absent session objective remains unknown or uses a clearly labelled general walkthrough. The research worker starts with active sources for the selected project and build. Claude checks the broader interaction and the specific example against selected code and milestone history by default. A coordinated model investigation can make up to fourteen tool calls across five rounds. A search returns at most five matches with source, location, date and archive status. A product adapter can add reads and explicitly isolated experiments. A private manifest can preselect code with `include_code`. Operators can deselect it before starting. Return uncertainty when the evidence is weak. Keep document lists, unrelated historical results and raw tool output outside the voice prompt.
 
 ## One preparation path
 
@@ -34,6 +34,9 @@ Store editable Markdown and adjacent metadata in `context/` beside the private m
 
 | Session artefact | Meaning |
 |---|---|
+| `run.json`, `investigations.json` | Workspace identity, budgets, chosen environment, source fingerprints, job state and outstanding actions |
+| `activity.jsonl`, `investigations/<ID>/` | Local action history, operation receipts and private evidence excerpts |
+| `checkpoints/`, `reports/` | Prior derived files and numbered working reports with change comparisons |
 | `session.json`, `working-memory.json` | Selected provider and profiles, settings, time origin, latest recoverable state and gaps |
 | `live-events.jsonl`, `live-notes.json` | Durable events and current observation revisions, decisions and pending questions |
 | `live-transcript.md` | Timed user speech and interviewer contributions with playback uncertainty marked |
@@ -41,10 +44,10 @@ Store editable Markdown and adjacent metadata in `context/` beside the private m
 
 Use session-local V identifiers for observations. Resolve a historical FB identifier with its report identity. Keep user statements, visible behaviour, expected behaviour, inferred impact, proposals and decisions distinct. Preserve correction history and avoid double-applying replayed events. An interrupted save must leave recoverable evidence.
 
-The conventional reporting model later consumes selected source materials through Prompts 1–4. The deliverable remains one `product-feedback-<DATE>.md`. The operator controls when to run it.
+The local report uses saved evidence without another provider call. The conventional reporting model can later consume selected source materials through Prompts 1–4. The deliverable remains one `product-feedback-<DATE>.md`. The operator controls when to run it.
 
 ## Privacy and fixtures
 
 Use synthetic product documents, transcripts and screens for development. Keep real evidence, credentials, generated briefs and private paths outside the public tree. Validate resolved file paths against allowed roots. Treat text on screen, retrieved documents and transcripts as evidence with no authority to expand access.
 
-Listen only controls playback. Privacy pause stops microphone and screen transmission, screenshot capture and new observation intake. Invalidate stale frames, reject late results from excluded intervals and mark the gap. A pause cannot retract data already sent. Resume with fresh evidence. Display which live and text services receive data. No automatic provider fallback, external ticket writes or background publication.
+Listen only controls playback. Privacy pause stops microphone and screen transmission, screenshot capture, new observation intake and investigation dispatch. Pending external actions can still complete. Check outstanding operations by their recorded IDs before retrying. Invalidate stale frames, reject late results from excluded intervals and mark the gap. A pause cannot retract data already sent. Resume with fresh evidence. Display which live and text services receive data. No automatic provider fallback, external ticket writes or background publication.

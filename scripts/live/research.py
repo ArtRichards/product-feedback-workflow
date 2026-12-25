@@ -7,14 +7,20 @@ import json
 
 from live_context import ProductContextIndex
 
+from .connectors import Unavailable
+
 
 class ResearchTools:
     MAX_ROUNDS = 3
     MAX_CALLS = 8
 
-    def __init__(self, index: ProductContextIndex, scope: str, current):
+    def __init__(self, index: ProductContextIndex, scope: str, current, investigation=None):
         self.index = index
         self.current = current
+        self.investigation = investigation
+        if investigation:
+            self.MAX_ROUNDS = 5
+            self.MAX_CALLS = 14
         self.scopes = sorted(
             name for name in index.source_counts if scope == "all" or name == scope
         )
@@ -22,36 +28,49 @@ class ResearchTools:
         self.trace = []
 
     def definitions(self):
-        return [
-            {
-                "name": "search_sources",
-                "description": (
-                    "Search one enabled collection for a short phrase, UI label or identifier. "
-                    "Code searches implementation. Milestones includes plans and decisions. "
-                    "Set include_archived for past or completed work. Try another term if needed."
-                ),
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "scope": {"type": "string", "enum": self.scopes},
-                        "query": {"type": "string"},
-                        "include_archived": {"type": "boolean"},
+        definitions = (
+            [
+                {
+                    "name": "search_sources",
+                    "description": (
+                        "Search one enabled collection for a short phrase, UI label or identifier. "
+                        "Code searches implementation. Milestones includes plans and decisions. "
+                        "Set include_archived for past or completed work. Try another term if needed."
+                    ),
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {
+                            "scope": {"type": "string", "enum": self.scopes},
+                            "query": {"type": "string"},
+                            "include_archived": {"type": "boolean"},
+                        },
+                        "required": ["scope", "query"],
+                        "additionalProperties": False,
                     },
-                    "required": ["scope", "query"],
-                    "additionalProperties": False,
                 },
-            },
-            {
-                "name": "read_match",
-                "description": "Read surrounding lines of a previously returned excerpt by number.",
-                "input_schema": {
-                    "type": "object",
-                    "properties": {"reference": {"type": "integer"}},
-                    "required": ["reference"],
-                    "additionalProperties": False,
+                {
+                    "name": "read_match",
+                    "description": "Read surrounding lines of a previously returned excerpt by number.",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {"reference": {"type": "integer"}},
+                        "required": ["reference"],
+                        "additionalProperties": False,
+                    },
                 },
-            },
-        ]
+            ]
+            if self.scopes
+            else []
+        )
+        if self.investigation:
+            definitions.extend(self.investigation.definitions())
+        return definitions
+
+    def before_request(self):
+        if not self.current():
+            raise TimeoutError
+        if self.investigation:
+            self.investigation.before_request()
 
     def _execute(self, name, args):
         if name == "search_sources":
@@ -72,9 +91,11 @@ class ResearchTools:
             if type(ref) is not int or not 1 <= ref <= len(self.evidence):
                 return []
             hit = self.evidence[ref - 1]
-            start, end = map(int, hit["lines"].split("-"))
             # Never accept a path from the model. Read only the indexed snapshot.
-            doc = self.index.documents[f"{hit['scope']}:{hit['source']}"]
+            doc = self.index.documents.get(f"{hit['scope']}:{hit['source']}")
+            if not doc:
+                return []
+            start, end = map(int, hit["lines"].split("-"))
             lines = doc.text.splitlines()
             start = max(start - 8, 1)
             end = min(end + 8, len(lines))
@@ -96,10 +117,24 @@ class ResearchTools:
             if not isinstance(args, dict) or len(self.trace) >= self.MAX_CALLS:
                 output = "No further searches available. Answer from existing evidence."
             else:
-                hits = await asyncio.to_thread(self._execute, name, args)
+                error = ""
+                hits = []
+                try:
+                    if name in {"search_sources", "read_match"}:
+                        hits = await asyncio.to_thread(self._execute, name, args)
+                    elif self.investigation:
+                        hits = await self.investigation.call(name, args)
+                    else:
+                        raise Unavailable("This tool is not enabled.")
+                except Unavailable as exc:
+                    error = str(exc)
+                if not self.current():
+                    raise TimeoutError
                 self.trace.append(
                     {
-                        "tool": name if name in {"search_sources", "read_match"} else "invalid",
+                        "tool": name
+                        if name in {d["name"] for d in self.definitions()}
+                        else "invalid",
                         "scope": hits[0]["scope"]
                         if hits
                         else (args.get("scope") if args.get("scope") in self.scopes else None),
@@ -107,10 +142,20 @@ class ResearchTools:
                         "archived": sum(hit["archived"] for hit in hits),
                     }
                 )
+                if self.investigation and name in {"search_sources", "read_match", "search_memory"}:
+                    self.trace[-1]["parameters"] = {
+                        k: str(v)[:300]
+                        for k, v in args.items()
+                        if k in {"scope", "query", "include_archived", "reference"}
+                    }
                 output = []
                 for hit in hits:
                     self.evidence.append(hit)
                     output.append({"reference": len(self.evidence), **hit})
+                if self.investigation:
+                    self.investigation.record(self.trace[-1], output, error)
+                if error:
+                    output = {"unavailable": error}
             results.append(
                 {
                     "type": "tool_result",

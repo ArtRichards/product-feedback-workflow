@@ -37,6 +37,10 @@ Use a fictional product, a synthetic screen and a scripted reviewer. Measure wha
 - Replay concurrent transcript fragments, delayed screenshots, disconnection, out-of-order results and stop. Validate speaker attribution, idempotent writes and recovery. Vary ordering and wording beyond the examples.
 - Run the same session contract through each provider adapter with only its own dependencies configured. Verify Gemini receives supported messages and disabled providers receive no requests.
 
+## Investigation and recovery checks
+
+Run `tests.test_investigations` with the live dependencies. Verify that a different manifest with the same product name cannot read the first product's sessions. Interrupt a submitted action, exercise a stop downgrade and recover without another submission. Close the UI before the background queue finishes. Confirm the earlier report is unchanged after a new revision. In the browser test the three choices, record switching, evidence inspection, consent on resume and a follow-up interview.
+
 ## Verification approach
 
 | Area | Proposed coverage | Evidence |

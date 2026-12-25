@@ -16,12 +16,15 @@ import {
   sourceNames,
 } from "./ui.js";
 import { rpc } from "./channel.js";
+import { prepareResearch, settings, routeResearch, validateResearch } from "./investigations.js";
+import { historySetup, library } from "./history.js";
 
 let config,
   preview,
   busy = false;
 let drafts = {},
-  scopes = new Set();
+  scopes = new Set(),
+  continuation = null;
 const levels = ["product", "session"];
 const behaviours = {
   quiet: "Answers questions and clarifies important details. Pauses can stay silent.",
@@ -55,6 +58,18 @@ async function initialise(settings) {
   $("frequency").value = config.frequency;
   page("prep");
   await loadProfile(config.profile, config.objective, config.build);
+  const requested = sessionStorage.getItem("continueInterview");
+  sessionStorage.removeItem("continueInterview");
+  if (requested) {
+    const request = JSON.parse(requested);
+    $("product").value = request.product;
+    await loadProfile("general");
+    await restore(await rpc("history_detail", { id: request.id }), request.kind);
+  } else if (config.resume || config.follow_up) {
+    const item = await rpc("history_detail", { id: config.resume || config.follow_up });
+    if (item.running) await library(item.id);
+    else await restore(item, config.resume ? "resume" : "follow_up");
+  }
 }
 function texts() {
   return Object.fromEntries(levels.map((k) => [k, drafts[k].text]));
@@ -64,6 +79,8 @@ function choices() {
     texts: texts(),
     include: levels.filter((k) => drafts[k].use),
     scopes: [...scopes],
+    investigations: settings(),
+    ...continuation,
     mode: $("mode").value,
     frequency: $("frequency").value,
     provider: $("provider").value,
@@ -87,6 +104,8 @@ function loading(value) {
     $(id).disabled = value;
   $("briefs").inert = value;
   $("scopes").inert = value;
+  $("connections").inert = $("limits").inert = value;
+  $("history").disabled = value;
   if (config) routing();
 }
 
@@ -129,10 +148,15 @@ function useProfile(next, keep) {
   }
   const counts = preview.stats.documents_by_scope;
   if (!keep) {
+    continuation = null;
+    show("continuation", "");
+    $("consent").textContent = "Selected briefs are saved at start.";
+    prepareResearch(preview, null, config.target);
     scopes = new Set(
       Object.keys(counts).filter((k) => k !== "tickets" && (k !== "code" || preview.include_code)),
     );
   }
+  historySetup(restore, $("product").selectedOptions[0].textContent, preview.history || []);
   $("scopes").replaceChildren();
   for (const [k, name] of Object.entries(sourceNames)) {
     if (!counts[k]) continue;
@@ -140,14 +164,93 @@ function useProfile(next, keep) {
       on ? scopes.add(k) : scopes.delete(k);
       routing();
     });
+    row.querySelector("input").dataset.scope = k;
     row.append(el("span", counts[k], "small muted"));
   }
   if (!preview.stats.documents_total)
     $("scopes").append(el("p", "No sources configured.", "small muted"));
   $("sourceCount").textContent =
-    preview.stats.documents_total + (preview.stats.documents_total === 1 ? " document" : " documents");
+    preview.stats.documents_total +
+    (preview.stats.documents_total === 1 ? " document" : " documents");
   $("build").placeholder = preview.default_build || "e.g. Staging";
   show("warnings", preview.warnings.join("\n"));
+  renderBriefs();
+}
+
+async function restore(item, kind) {
+  if (
+    (inputsChanged() || levels.some((k) => drafts[k]?.edited)) &&
+    !window.confirm(
+      "Leave your current setup and load the saved interview? Unsaved edits will be lost.",
+    )
+  )
+    return;
+  // A completed session's media objects and callbacks belong to the old page.
+  if ($("controls").parentNode.id === "controlsLive") {
+    sessionStorage.setItem(
+      "continueInterview",
+      JSON.stringify({ kind, id: item.id, product: $("product").value }),
+    );
+    location.reload();
+    return;
+  }
+  await loadProfile(item.profile, item.objective, item.build);
+  continuation = { [kind]: item.id };
+  for (const level of levels) {
+    drafts[level].use = !!item.briefs[level];
+    if (item.briefs[level]) {
+      drafts[level].text = item.briefs[level].text;
+      drafts[level].edited = true;
+    }
+  }
+  $("provider").value = config.force_local
+    ? "local"
+    : item.provider ||
+      Object.keys(config.live).find((k) => config.live[k] === item.model) ||
+      config.provider;
+  $("textProvider").value = item.text_provider || $("provider").value;
+  $("visual").checked = item.visual;
+  $("mode").value = item.mode;
+  $("frequency").value = item.frequency;
+  $("scopes")
+    .querySelectorAll("input")
+    .forEach((box) => {
+      box.checked = item.scopes.includes(box.dataset.scope);
+      box.dispatchEvent(new Event("change"));
+    });
+  prepareResearch(preview, item.settings, config.target);
+  const label = kind === "resume" ? "Resume" : "Follow-up to";
+  show(
+    "continuation",
+    label +
+      " " +
+      item.id +
+      " · " +
+      item.notes +
+      " notes · " +
+      item.open +
+      " open questions. " +
+      "Review permissions and earlier briefs. A continuation summary will accompany the selected context. " +
+      (item.outstanding.length ? "Earlier operations need reconciliation. " : "") +
+      "Media stays off until you start.",
+  );
+  $("continuation").append(
+    btn(
+      "New session instead",
+      () => {
+        $("visual").checked = false;
+        $("provider").value = config.provider;
+        $("textProvider").value = config.text_provider;
+        $("mode").value = config.mode;
+        $("frequency").value = config.frequency;
+        return loadProfile(config.profile, config.objective, config.build);
+      },
+      "link",
+    ),
+  );
+  $("consent").textContent =
+    "Briefs stay with this interview. Use Save briefs to update the shared profile.";
+  page("prep");
   renderBriefs();
 }
 function renderBriefs() {
@@ -201,7 +304,11 @@ function renderBriefs() {
       );
       if (remote)
         note.append(
-          btn("Write a summary with " + config.text[provider], () => editBrief(level, false, draft.text, true), "link"),
+          btn(
+            "Write a summary with " + config.text[provider],
+            () => editBrief(level, false, draft.text, true),
+            "link",
+          ),
         );
       box.append(note);
     }
@@ -359,7 +466,10 @@ function routing() {
     ? "Local walkthrough uses typed notes and optional screen capture. Voice controls are off."
     : behaviours[$("frequency").value];
   $("mode").disabled = $("frequency").disabled = local;
-  const total = levels.reduce((n, k) => n + (drafts[k]?.use ? estimateTokens(drafts[k].text) : 0), 0);
+  const total = levels.reduce(
+    (n, k) => n + (drafts[k]?.use ? estimateTokens(drafts[k].text) : 0),
+    0,
+  );
   $("budget").textContent = "~" + total + " tokens selected";
   const missing = [...new Set([provider, text])].filter((p) => !config.available[p]);
   const route = local
@@ -376,6 +486,7 @@ function routing() {
           ".") +
       " Provider usage may incur charges.";
   $("routing").textContent = route;
+  routeResearch();
   const warning = $("missing");
   warning.replaceChildren();
   warning.hidden = !missing.length;
@@ -384,9 +495,13 @@ function routing() {
       config.key_mismatch && missing.includes("openai")
         ? "OpenAI key mismatch. Set OPENAI_INTERVIEW_API_KEY in .env.local and restart. "
         : "Set " +
-          missing.map((p) => p === "anthropic"
-            ? "ANTHROPIC_API_KEY or ANTHROPIC_KEY_FILE"
-            : p.toUpperCase() + "_API_KEY").join(" and ") +
+          missing
+            .map((p) =>
+              p === "anthropic"
+                ? "ANTHROPIC_API_KEY or ANTHROPIC_KEY_FILE"
+                : p.toUpperCase() + "_API_KEY",
+            )
+            .join(" and ") +
           " and restart the launcher. ";
     warning.append(
       message,
@@ -405,7 +520,16 @@ function routing() {
     !preview ||
     !!missing.length ||
     levels.some((k) => drafts[k]?.use && drafts[k].text.length > preview.briefs[k].max_chars);
-  $("start").replaceChildren(local ? "Start walkthrough" : "Start interview", icon("arrow"));
+  $("start").replaceChildren(
+    continuation?.resume
+      ? "Resume session"
+      : continuation?.follow_up
+        ? "Start follow-up"
+        : local
+          ? "Start walkthrough"
+          : "Start interview",
+    icon("arrow"),
+  );
   $("save").disabled = busy || !levels.some((k) => drafts[k]?.use);
 }
 
@@ -505,6 +629,7 @@ $("provider").onchange = () => {
 $("visual").onchange = routing;
 $("textProvider").onchange = () => (preview ? renderBriefs() : routing());
 async function readyToStart() {
+  validateResearch();
   if (!inputsChanged()) return true;
   await refresh();
   if (drafts.session.use && (drafts.session.edited || preview.briefs.session.conflicts.length)) {

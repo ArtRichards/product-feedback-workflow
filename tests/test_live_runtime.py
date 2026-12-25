@@ -48,6 +48,8 @@ class SpeakingTests(unittest.TestCase):
 
     def test_invitations_and_commands_in_the_speakers_own_words(self):
         for phrase in (
+            "Please check the saved order and tell me which price the order uses and why",
+            "Could you inspect the revision and explain what changed",
             "I'm not sure about this layout, what do you think?",
             "Any thoughts?",
             "I'd like your opinion on this.",
@@ -59,6 +61,8 @@ class SpeakingTests(unittest.TestCase):
             self.assertTrue(invited(phrase), phrase)
             self.assertFalse(invited(phrase, strict=True), phrase)
         for phrase in (
+            "The popup says check the card and tell me which amount to use",
+            "I check the numbers and the two values don't match",
             "The filters reset when I go back.",
             "When you click this it loses the selection.",
             "Check boxes are misaligned.",

@@ -68,10 +68,30 @@ The same selection controls **Write with** for brief generation.
 With GPT-Live and Claude, the server records native client delegations as
 `live_delegation` in the session event file. Each completed research lookup
 records search categories and match counts alongside the answer and references.
-Sonnet can make up to eight read-only calls in three rounds per lookup. It can
-search the selected collections and read surrounding lines by result number.
-During a manual lookup, choosing one category limits the tools to that category.
-The other text providers use the original single search.
+The coordinator gives a question up to fourteen tool calls across five rounds.
+Sonnet uses native tools. OpenAI and Gemini text workers can select the same
+tools through structured requests. Manual scope choices restrict tool access.
+Local mode uses indexed excerpts and explicit offline product tools.
+
+The defaults are 40 investigation model requests, 3 isolated experiments per
+launch and a 20-minute background deadline. These counts do not include live
+media, note extraction or brief generation. They are operational limits, not
+a currency estimate. Per-call and external operation charges can vary.
+A local wrap-up makes no new model request. The desktop notification option
+uses `notify-send` when available and includes no case contents.
+
+Use the same launcher and private manifest to inspect previous sessions.
+Run `--sessions`, then `--status SESSION_ID` for the latest checkpoint or
+`--activity SESSION_ID` for the journal. Both can display sensitive material.
+`--include-legacy` allows matching older interviews only in the dedicated
+folder of a single private manifest. Avoid it in shared folders. If a browser
+disconnects, inspect **Sessions** before restarting work. The server honors
+an already selected background stop across terminal hangup and ordinary
+shutdown. Power loss and forced process termination require recovery.
+
+Install a [trusted connector](specs/connectors.md) only from local code you
+review. Check groups and the pinned record before starting. Python 3.11+
+is required for bounded SQL. A connector may need additional browser tooling.
 
 For Gemini use `GEMINI_API_KEY`, `GOOGLE_API_KEY` or `GEMINI_API_KEY_RESOURCE`
 with local gcloud access. Install `scripts/requirements.txt` for that SDK.

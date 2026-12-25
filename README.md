@@ -359,24 +359,100 @@ pause** stops capture and closes the live connection. Resume reconnects with
 the same brief versions, issue and decisions. Choose the surface again.
 A pause cannot retract previously transmitted material.
 
-Inspect **Notes**, **Questions**, **Transcript** and **Context** during the call.
-Correct a note in place. Clear its open question once resolved. Use **Capture still**
-for a short-lived UI state. On a network interruption, reconnect within the same
-tab. Closing the tab ends the call.
+## Investigate a walkthrough
 
-### Save and analyse later
+On the setup page, review the checked sources, environment, providers and
+**Investigation limits**. An ordinary screen share supplies pixels. To follow
+a saved record, enter its ID or URL, or choose **Investigations → Open linked
+demo** when the product adapter offers it. Drive that separate window yourself
+and share it if you want the interviewer to see it. Each job keeps its own
+record even when you move to another page.
 
-**End & save** stops media and finishes pending notes. The local files are
-written in `sessions/live-<timestamp>/` beside the private manifest. Briefs and
-history live in `context/<product-id>/` there. Without a manifest, or when it is
-inside this checkout, the base is `~/.local/share/product-feedback-workflow/`.
-An explicit `--output-dir` must not contain prior session evidence.
+By default, the observer starts research on new feedback. **Listen only**
+controls speech, including when a result arrives late. **Pause research**
+suspends investigations while you talk. **Privacy pause** also disconnects
+media and stops new work. Neither control can retract a request already sent.
+Turn off **Investigate feedback automatically** for manual research. Open
+**Investigations** to ask a new question, inspect evidence, redirect a job,
+cancel a planned change or check pending actions. Use **Preliminary report**
+without interrupting the interview.
 
-Use **Copy analysis prompt** or ask the existing product-feedback workflow to
-[analyse the saved interview](WORKFLOW.md#live-interview-evidence). This is
-a separate text-model task. Review the transcript and any coverage warnings if
-the observer could not process a segment. No report or external ticket is
-created by ending a live call.
+An installed connector can offer named reads, scoped database queries or
+experiments. Experiment plans identify the intended effect and target before
+submission. Isolated tests require an adapter that provides isolation. Set
+the experiment limit to zero for read-only access. The model never chooses
+a server address, credential, shell command or database file.
+
+### Try an offline connector
+
+```bash
+./scripts/start_live.sh examples/purchasing/manifest.json \
+  --connector examples/purchasing/connector.py --provider local --target 104
+```
+
+Start the walkthrough, select **Investigations → Product tools**, and inspect
+the quotes. Switch to order 205 with **Follow record**. The two training
+orders have different suppliers. The example uses no account, contains no
+real data and cannot change an order. See [the connector guide](specs/connectors.md)
+to add a product.
+
+### End, continue or return
+
+**End interview** explains three choices. Each stops media immediately.
+
+| Choice | What happens next |
+|---|---|
+| Stop now | Cancel pending work and skip the new report. Earlier files remain. Check outstanding operations before retrying. |
+| Stop gracefully | End research, preserve partial findings, reconcile and clean up where safe, then write a local report. |
+| Continue in background | Finish the existing queue within the selected budget, clean up, write a report and stop its workers. You can close the tab or terminal. Keep the computer running. |
+
+Closing the tab during an ordinary interview requests a graceful stop.
+Selecting background work first lets you check progress later under
+**Sessions** and change to either other stop choice. Optional desktop
+notifications use the local notification service. Reports are versioned in
+`reports/report-v001.md`, `report-v002.md`, and so on. They are assembled
+locally from the evidence saved so far.
+
+**Sessions** lists this product's earlier interviews, decisions, activity,
+open questions and reports. Resume reuses the saved observation IDs and
+timeline. A follow-up starts fresh with a link to the earlier discussion.
+Research only continues outstanding questions using the saved provider and
+permissions. It never reconnects media. Recheck the selected sources and
+permissions each time. If an experiment's outcome is unknown, the application
+records that uncertainty and blocks repeating it automatically.
+
+```bash
+./scripts/start_live.sh "$manifest" --sessions
+./scripts/start_live.sh "$manifest" --resume latest
+./scripts/start_live.sh "$manifest" --follow-up "$session_id"
+./scripts/start_live.sh "$manifest" --research-only latest
+./scripts/start_live.sh "$manifest" --status latest
+./scripts/start_live.sh "$manifest" --activity latest
+./scripts/start_live.sh "$manifest" --stop graceful --session "$session_id"
+./scripts/start_live.sh "$manifest" --report latest
+```
+
+Set `session_id` to the full directory name from `--sessions`.
+Use the product launcher when one exists. Supply the original trusted
+`--connector` when resuming an environment. Add `--question "…"` to
+`--research-only` for one specific investigation. Use `--stop now` for
+immediate cancellation or `--stop background` to drain a live queue.
+`--report` writes another version from saved evidence without model calls.
+`--port 0` always requests a free loopback port. By default the launcher tries 8765 and falls back to a free port when it is occupied.
+
+### Evidence and later analysis
+
+Local files are written in `sessions/live-<timestamp>/` beside a private
+manifest. Profiles live in `context/<product-id>/` there. Without a manifest,
+or when the manifest is inside this checkout, the base is
+`~/.local/share/product-feedback-workflow/`. A new explicit `--output-dir`
+must contain no prior evidence. When using that option, specify the same
+directory to inspect or resume it. A session can have only one writer.
+
+The local report is a private working record. Use **Copy analysis prompt**
+to [analyse the saved interview](WORKFLOW.md#live-interview-evidence) for
+the full editorial report. Check evidence, private information and coverage
+gaps before sharing anything. No tracker or publication action runs at close.
 
 ## Publishing checklist
 

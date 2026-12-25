@@ -1,0 +1,7 @@
+{
+  "product": "Purchasing",
+  "docs": ["review.md"],
+  "code": ["pricing.py"],
+  "milestones": ["archive/quotation-choice.md"],
+  "include_code": true
+}

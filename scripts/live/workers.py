@@ -11,6 +11,7 @@ from typing import Any
 from live_context import ProductContextIndex
 
 from .config import ROOT
+from .connectors import Unavailable
 from .research import ResearchTools
 
 OBSERVER = (ROOT / "prompts/10-observer.md").read_text(encoding="utf-8")
@@ -41,10 +42,38 @@ def object_schema(properties):
 # Keep the schemas identical for all text providers. Null means "leave unchanged".
 SCHEMAS = {
     "brief": object_schema({"markdown": {"type": "string"}}),
+    "page": object_schema({"reading": {"type": "string"}}),
     "research": object_schema(
         {
             "answer": {"type": "string"},
             "references": {"type": "array", "items": {"type": "integer"}},
+        }
+    ),
+    "investigation": object_schema(
+        {
+            "answer": {"type": "string"},
+            "references": {"type": "array", "items": {"type": "integer"}},
+            "verified": {"type": "string"},
+            "hypothesis": {"type": "string"},
+            "unresolved": {"type": "string"},
+            "impact": {"type": "string"},
+            "priority": {"type": "string", "enum": ["P0", "P1", "P2", "Untriaged"]},
+            "rationale": {"type": "string"},
+            "proposal": {"type": "string"},
+            "verification": {"type": "string"},
+        }
+    ),
+    "tool_plan": object_schema(
+        {
+            "calls": {
+                "type": "array",
+                "items": object_schema(
+                    {
+                        "name": {"type": "string"},
+                        "arguments_json": {"type": "string"},
+                    }
+                ),
+            },
         }
     ),
     "observation": object_schema(
@@ -138,10 +167,9 @@ async def _claude_text(key, model, instructions, data, images, shape, tools=None
     }
     if tools:
         body["tools"] = tools.definitions()
-    for turn in range(ResearchTools.MAX_ROUNDS + 1):
+    for turn in range((tools.MAX_ROUNDS if tools else 0) + 1):
         if tools:
-            if not tools.current():
-                raise TimeoutError
+            tools.before_request()
             if turn == tools.MAX_ROUNDS or len(tools.trace) >= tools.MAX_CALLS:
                 body["tool_choice"] = {"type": "none"}
         response = await _post_json(
@@ -246,7 +274,7 @@ class TextModel:
             if not isinstance(obj, dict):
                 raise ValueError()
             return obj
-        except ProviderError:
+        except (ProviderError, TimeoutError, Unavailable):
             raise
         except Exception:
             raise ProviderError(f"{self.model} did not return usable structured output.") from None
@@ -317,31 +345,40 @@ async def research(
     briefs: dict[str, str] | None = None,
     recent_speech: tuple[str, ...] = (),
     current=lambda: True,
+    investigation=None,
 ) -> dict:
     """Return small attributed answers. Never let a model read an arbitrary file."""
-    if model and model.provider == "anthropic":
-        tools = ResearchTools(index, scope, current)
-        if not tools.scopes:
+    if model and (model.provider == "anthropic" or investigation):
+        tools = ResearchTools(index, scope, current, investigation)
+        if not tools.definitions():
             return {"answer": "No sources enabled for this lookup.", "references": []}
         instructions = (ROOT / "prompts/11-research-tools.md").read_text(encoding="utf-8")
+        payload = {
+            "question": question,
+            "selected_briefs": briefs or {},
+            "current_task": memory,
+            "recent_speech": recent_speech,
+        }
+        schema = "research"
+        if investigation:
+            schema = "investigation"
+            instructions = (ROOT / "prompts/12-investigate.md").read_text(encoding="utf-8")
+            payload.update(investigation.context())
+        if model.provider == "anthropic":
+            request = model.json(instructions, payload, schema=schema, tools=tools)
+        else:
+            request = plan_and_research(model, instructions, payload, tools)
         result = await asyncio.wait_for(
-            model.json(
-                instructions,
-                {
-                    "question": question,
-                    "selected_briefs": briefs or {},
-                    "current_task": memory,
-                    "recent_speech": recent_speech,
-                },
-                schema="research",
-                tools=tools,
-            ),
-            timeout=30,
+            request, timeout=investigation.timeout if investigation else 30
         )
         docs = tools.citations(result.get("references"))
         answer = (
-            result["answer"] if tools.trace else "No sources were checked. Leave this unverified."
+            result.get("answer")
+            if tools.trace
+            else "No sources were checked. Leave this unverified."
         )
+        if not isinstance(answer, str) or not answer.strip():
+            raise ProviderError("Missing research answer.")
         trace = tools.trace
     else:
         trace = []
@@ -352,10 +389,13 @@ async def research(
             r"\b(source code|handler|implementation|in code)\b", question, re.I
         ):
             scope = "code"
-        hits = await asyncio.to_thread(
-            index.search_context, question, scope, include_archived=historical
-        )
-        docs = hits["results"]
+        if investigation and not model:
+            docs = await investigation.local_search(index, scope, question)
+        else:
+            hits = await asyncio.to_thread(
+                index.search_context, question, scope, include_archived=historical
+            )
+            docs = hits["results"]
         if not docs:
             return {"answer": "No matching evidence in the selected sources.", "references": []}
         answer = "\n".join(d["excerpt"] for d in docs)
@@ -379,10 +419,59 @@ async def research(
                 if isinstance(refs, list) and refs:
                     docs = [d for n, d in enumerate(docs, 1) if n in refs]
     refs = [
-        f"{d['source'][:100]} L{d['lines']} ({d['modified_date']}{', archived' if d['archived'] else ''})"
+        f"{d['source'][:120]}"
+        + (f" L{d['lines']}" if d["lines"] else "")
+        + f" ({d['modified_date']}{', archived' if d['archived'] else ''})"
         for d in docs
     ]
     response = {"answer": answer[:600], "references": refs}
     if trace:
         response["searches"] = trace
+    if investigation and model and tools.trace:
+        for key in (
+            "verified",
+            "hypothesis",
+            "unresolved",
+            "impact",
+            "priority",
+            "rationale",
+            "proposal",
+            "verification",
+        ):
+            if isinstance(result.get(key), str) and result[key].strip():
+                if key in {"hypothesis", "unresolved"} or docs:
+                    response[key] = result[key].strip()[:1000]
     return response
+
+
+async def plan_and_research(model, instructions, payload, tools):
+    """Portable structured tool selection for text providers without a native tool loop."""
+    plan = instructions + (
+        "\nYou are selecting the next tools. Return calls containing name and "
+        "arguments_json (a JSON object encoded as a string). Use only tools listed in available_tools. "
+        "Return an empty array when ready to answer. Never repeat an experiment."
+    )
+    payload = {**payload, "available_tools": tools.definitions(), "results": []}
+    for turn in range(tools.MAX_ROUNDS):
+        tools.before_request()
+        choices = await model.json(plan, payload, schema="tool_plan")
+        calls = []
+        for i, item in enumerate(choices.get("calls", [])[: tools.MAX_CALLS - len(tools.trace)]):
+            try:
+                args = json.loads(item["arguments_json"])
+            except (TypeError, KeyError, ValueError):
+                continue
+            calls.append({"name": item["name"], "id": f"{turn}-{i}", "input": args})
+        if not calls:
+            break
+        results = await tools.run(calls)
+        payload["results"].extend(
+            {"name": call["name"], "result": json.loads(output["content"])}
+            for call, output in zip(calls, results)
+        )
+        if len(tools.trace) >= tools.MAX_CALLS:
+            break
+    tools.before_request()
+    return await model.json(
+        instructions + "\nAnswer now from collected evidence.", payload, schema="investigation"
+    )

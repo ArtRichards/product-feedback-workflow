@@ -240,6 +240,171 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await p.input_value("#textProvider"), "local")
         self.assertTrue(await p.is_disabled("#textProvider"))
 
+    async def test_stop_choices_history_and_fresh_consent(self):
+        p = self.page
+        await p.select_option("#provider", "local")
+        await p.fill("#objective", "Investigate the approval queue")
+        await p.click("#start")
+        await p.wait_for_selector("text=Recording notes")
+        await p.fill("#text", "The approvals queue drops the selected filter.")
+        await p.press("#text", "Enter")
+        await p.wait_for_selector("text=V001")
+        await p.click("#showInvestigations")
+        await p.wait_for_selector("#investigationPanel .job")
+        await p.click("#holdResearch")
+        await p.wait_for_selector("#investigationPanel .job-paused")
+        await p.click("#holdResearch")
+        await p.wait_for_selector("#investigationPanel .job-completed")
+        await p.click("#actionLog summary")
+        await self.snapshot("investigations")
+        await p.click("#endMenu")
+        await self.snapshot("end-options")
+        await p.click("#end-graceful")
+        await p.wait_for_selector("#wrapup button")
+        await p.get_by_role("button", name="View report-v001.md").click()
+        self.assertIn("The approvals queue drops", await p.inner_text(".reportText"))
+        await p.click("#close")
+        await p.get_by_role("button", name="View session and activity").click()
+        await p.wait_for_selector("#sessionDetail .job-completed")
+        await self.snapshot("history")
+        await p.set_viewport_size({"width": 390, "height": 844})
+        self.assertTrue(await p.evaluate("document.body.scrollWidth <= innerWidth"))
+        await self.snapshot("history-mobile")
+        await p.set_viewport_size({"width": 1366, "height": 900})
+        await p.fill("#memoryTerm", "approvals")
+        await p.press("#memoryTerm", "Enter")
+        await p.wait_for_selector("#dialog[open]")
+        self.assertIn("approvals queue", await p.inner_text("#body"))
+        await p.click("#close")
+        path = self.app.session.store.output_dir
+        original = (path / "reports/report-v001.md").read_bytes()
+        async with p.expect_navigation():
+            await p.get_by_role("button", name="Resume session").click()
+        await p.wait_for_selector("#continuation:visible")
+        self.assertEqual(await p.evaluate("microphones.length"), 0)
+        self.assertEqual(await p.evaluate("displays.length"), 0)
+        self.assertEqual(await p.input_value("#provider"), "local")
+        self.assertEqual(await p.input_value("#objective"), "Investigate the approval queue")
+        await p.click("#start")
+        await p.wait_for_selector("text=V001")
+        await p.fill("#text", "Filters should remain selected.")
+        await p.press("#text", "Enter")
+        await p.wait_for_selector("text=V002")
+        await p.click("#stopNow")
+        await p.wait_for_selector("text=Interview stopped")
+        self.assertEqual(path, self.app.session.store.output_dir)
+        self.assertEqual(original, (path / "reports/report-v001.md").read_bytes())
+        self.assertFalse((path / "reports/report-v002.md").exists())
+
+    async def test_finish_in_background_and_review_after_reload(self):
+        p = self.page
+        await p.select_option("#provider", "local")
+        await p.click("#start")
+        await p.wait_for_selector("text=Recording notes")
+        await p.fill("#text", "The approvals queue loses my filter")
+        await p.press("#text", "Enter")
+        await p.wait_for_selector("text=V001")
+        owner = self.app.session.coordinator
+        await p.click("#endMenu")
+        await p.click("#end-background")
+        await p.wait_for_selector("#wrapup button")
+        await p.reload()
+        await p.wait_for_selector(".brief")
+        await p.click("#history")
+        await asyncio.wait_for(owner.done.wait(), 5)
+        await p.wait_for_selector("#sessionDetail .job-completed")
+        await p.get_by_role("button", name="Follow-up interview").click()
+        await p.wait_for_selector("#continuation:visible")
+        await p.click("#start")
+        await p.wait_for_selector("text=Recording notes")
+        self.assertEqual(self.app.session.coordinator.state["parent"], owner.directory.name)
+        self.assertNotEqual(self.app.session.store.output_dir, owner.directory)
+        self.assertFalse(self.app.session.store.notes)
+        await p.click("#finish")
+        await p.wait_for_selector("#wrapup button")
+
+    async def test_terminal_stop_releases_media_while_notes_are_still_saving(self):
+        from live.library_actions import request_control
+
+        p = self.page
+        self.app.settings.has_google = True
+
+        async def service(adapter, _):
+            adapter.conn = AsyncMock()
+            await adapter.session.connected()
+            await asyncio.Future()
+
+        with (
+            patch.object(self.app.settings, "key", AsyncMock(return_value="fake")),
+            patch.object(GeminiLive, "run", service),
+        ):
+            await p.reload()
+            await p.wait_for_selector(".brief")
+            await p.select_option("#provider", "gemini")
+            await p.select_option("#textProvider", "local")
+            await p.click("#start")
+            await p.wait_for_selector("text=Listening")
+            await p.click("#share")
+            await p.wait_for_selector("#screen:visible")
+            session = self.app.session
+            hold = asyncio.Event()
+            try:
+                with patch.object(session.recorder, "drain", hold.wait):
+                    request_control(session.store.output_dir, "graceful")
+                    await self.wait_for(
+                        "microphones[0].getAudioTracks()[0].readyState==='ended' && displays[0].getVideoTracks()[0].readyState==='ended'"
+                    )
+                    self.assertEqual(session.status, "saving")
+                    hold.set()
+                    await p.wait_for_selector("#wrapup button")
+            finally:
+                hold.set()
+
+    async def test_read_only_connector_and_preliminary_report(self):
+        p = self.page
+        args = self.app.args
+        args.connector = ROOT / "examples/purchasing/connector.py"
+        manifest = self.root / "purchasing.json"
+        manifest.write_text(json.dumps({"product": "Purchasing", "baseline": ["baseline.md"]}))
+        self.app.spaces[0] = Workspace(args, manifest)
+        await p.reload()
+        await p.wait_for_selector(".brief")
+        await p.select_option("#provider", "local")
+        await p.fill("#target", "104")
+        await p.click("#start")
+        await p.wait_for_selector("text=Recording notes")
+        await p.click("#showInvestigations")
+        await p.get_by_role("button", name="Product tools").click()
+        await p.get_by_role("button", name="Inspect", exact=True).click()
+        await p.wait_for_selector("#investigationPanel .job-completed")
+        self.assertIn("Oak", await p.inner_text("#investigationPanel"))
+        await p.get_by_role("button", name="Activity and evidence").click()
+        await p.locator("#body details").first.locator("summary").click()
+        self.assertIn("Oak", await p.inner_text("#body"))
+        await p.click("#close")
+        await p.get_by_role("button", name="Preliminary report").click()
+        self.assertIn("Preliminary", await p.inner_text(".reportText"))
+        self.assertNotIn("Oak", await p.inner_text(".reportText"))
+        await p.click("#close")
+        await p.get_by_role("button", name="Follow record").click()
+        await p.fill("#body input", "205")
+        await p.click("#actions .primary")
+        await self.wait_for(
+            "document.querySelector('#investigationPanel').innerText.includes('Order 205')"
+        )
+        await p.get_by_role("button", name="Product tools").click()
+        await p.select_option("#body select", "query_quotes")
+        await p.fill("#body textarea", "SELECT supplier FROM quotes")
+        await p.get_by_role("button", name="Inspect", exact=True).click()
+        await p.wait_for_selector("text=/.*Birch.*/")
+        await p.set_viewport_size({"width": 390, "height": 844})
+        self.assertTrue(await p.evaluate("document.body.scrollWidth <= innerWidth"))
+        await self.snapshot("tools-mobile")
+        await p.set_viewport_size({"width": 1366, "height": 900})
+        await p.click("#finish")
+        await p.wait_for_selector("#wrapup button")
+        self.assertIn("report-v002", await p.inner_text("#wrapup"))
+
     async def test_preparation_and_silent_walkthrough(self):
         p = self.page
         await self.snapshot("preparation")
@@ -406,7 +571,10 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
             await p.click("#start")
             await p.wait_for_selector("text=Listening", timeout=12000)
             self.assertEqual(offers[0]["session"]["speech_eagerness"], "low")
-            self.assertEqual(offers[0]["session"]["delegation"], {"type": "client"})
+            self.assertEqual(
+                offers[0]["session"]["delegation"],
+                {"type": "client", "acknowledgement_delay_ms": 800},
+            )
             self.assertIn("m=video", offers[0]["transport"]["sdp"])
             await p.click("#share")
             await p.wait_for_selector("#screen:visible")

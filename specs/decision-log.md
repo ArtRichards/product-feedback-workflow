@@ -3,7 +3,7 @@
 Lifecycle: active
 Role: log
 Project: live-interviewer
-Updated: 2026-12-21
+Updated: 2026-12-25
 
 The operator chose a quiet interviewer and separate analysis. The technical design below records how the application can support that experience.
 
@@ -38,3 +38,10 @@ The choice of worker models, exact token thresholds and module names can change 
 - Cancel the draft timer as soon as the user continues speaking. Keep up to four numbered speech parts with their own timestamps and optional stills. Attach a frame only to the matching part. A verbatim note covers the whole group.
 - Keep manifest-backed profile ownership stable. For direct CLI use, bind the workspace to its product and resolved sources. Leave earlier unscoped files in place for deliberate import.
 - Give each section a chance to contribute before adding more quotes. Include headings and separators in the local draft budget. Preserve literal identifiers and omit claims too long to quote intact.
+
+## 2026-12-25 — Investigation ownership and stopping
+
+- The researcher treats a concrete field as an example of a wider task. The live model delegates user questions. An independent queue investigates feedback silently.
+- The operator chose named operations and constrained read-only queries, plus experiments isolated from the demonstrated record. The local coordinator enforces tool groups and limits. New products supply their own [adapter](connectors.md).
+- Stop now skips report generation. Graceful stop uses existing evidence. Background completion drains the current queue. Closing a tab before choosing a mode requests graceful stop.
+- Use session-local observation IDs across resume, preserve earlier reports, and reconcile interrupted experiments by their recorded identity. A linked follow-up has its own IDs. Previous session search is a separate choice.

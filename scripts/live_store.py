@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from live.files import write_json, write_private
+from live.history import events, read
 
 SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 
@@ -91,6 +92,7 @@ class LiveSessionStore:
         model: str,
         context_stats: dict[str, Any] | None = None,
         allow_existing: bool = False,
+        _resume: bool = False,
     ) -> None:
         self.output_dir = output_dir.expanduser().resolve()
         self.frames_dir = self.output_dir / "frames"
@@ -100,14 +102,17 @@ class LiveSessionStore:
         self.notes_json_path = self.output_dir / "live-notes.json"
 
         # A caller may use an existing directory, never overwrite a prior interview.
-        if self.frames_dir.is_symlink() or any(
-            p.exists() or p.is_symlink()
-            for p in (
-                self.observations_path,
-                self.events_path,
-                self.notes_json_path,
-                self.transcript_path,
-                self.output_dir / "session.json",
+        if self.frames_dir.is_symlink() or (
+            not _resume
+            and any(
+                p.exists() or p.is_symlink()
+                for p in (
+                    self.observations_path,
+                    self.events_path,
+                    self.notes_json_path,
+                    self.transcript_path,
+                    self.output_dir / "session.json",
+                )
             )
         ):
             raise FileExistsError(
@@ -134,6 +139,9 @@ class LiveSessionStore:
         self.limitations: list[str] = []
         self._finished: dict[str, str] | None = None
         self._last_segment = None
+        if _resume:
+            self._restore()
+            return
         self.events_path.touch(mode=0o600, exist_ok=False)
 
         self.record_event(
@@ -146,6 +154,83 @@ class LiveSessionStore:
             },
         )
         self.flush_markdown()
+
+    @classmethod
+    def reopen(
+        cls, directory: Path, *, product: str, model: str, context_stats: dict
+    ) -> LiveSessionStore:
+        """Only for a workspace-checked session with an exclusive writer lease."""
+        if directory.is_symlink() or not directory.is_dir():
+            raise ValueError("Missing or unavailable session.")
+        return cls(
+            directory, product=product, model=model, context_stats=context_stats, _resume=True
+        )
+
+    def _restore(self):
+        state = read(self.notes_json_path)
+        if not state or state.get("product") != self.product or not self.events_path.is_file():
+            raise ValueError("The previous interview is incomplete or belongs to another product.")
+        self.started_utc = state["started_utc"]
+        self.ended_utc = state.get("ended_utc")
+        # Replay persisted evidence. A crash can leave a newer event than the
+        # last rendered Markdown or JSON snapshot.
+        elapsed = state.get("elapsed", "00:00:00")
+        for event in events(self.events_path):
+            payload = event.get("payload", {})
+            kind = event.get("event_type")
+            stamp = event.get("session_time", elapsed)
+            elapsed = max(elapsed, stamp)
+            if kind == "transcript":
+                self._add_turn(
+                    payload["speaker"],
+                    payload["text"],
+                    payload.get("segment"),
+                    payload.get("source_time") or stamp,
+                    event["utc_time"],
+                )
+            elif kind == "note_logged":
+                note = FeedbackNote(**payload)
+                self.notes[note.note_id] = note
+            elif kind == "note_updated" and payload["note_id"] in self.notes:
+                note = self.notes[payload["note_id"]]
+                for key, value in payload["changes"].items():
+                    if key == "still_added":
+                        note.stills.append(value)
+                    elif key in FeedbackNote.__dataclass_fields__ and key not in {
+                        "note_id",
+                        "stills",
+                    }:
+                        setattr(note, key, value)
+                note.updated_at = stamp
+            elif kind == "decision_recorded":
+                self.decisions.append(RecordedDecision(**payload))
+            elif kind == "segment_excluded":
+                self.excluded_segments.append(ExcludedSegment(**payload))
+            elif kind == "coverage_gap":
+                self.limitations.append(f"[{stamp}] {payload['reason']}")
+        for item in state.get("notes", []):
+            self.notes.setdefault(item["note_id"], FeedbackNote(**item))
+        self.note_order = list(self.notes)
+        self._last_segment = object()
+        if self.events_path.is_symlink():
+            raise ValueError("Invalid event stream.")
+        with self.events_path.open("rb+") as f:
+            if f.seek(0, 2):
+                f.seek(-1, 2)
+                if f.read(1) != b"\n":
+                    f.write(b"\n")
+                    self.limitations.append("An interrupted event may be incomplete.")
+        # Include orphan frames left by a crash, never overwrite a prior still.
+        self._still_counter = max(
+            (
+                int(m[1])
+                for p in self.frames_dir.iterdir()
+                if (m := re.search(r"_(\d+)\.(?:jpg|png)$", p.name))
+            ),
+            default=0,
+        )
+        h, m, s = map(int, elapsed.split(":"))
+        self.started_monotonic = time.monotonic() - (h * 3600 + m * 60 + s)
 
     def elapsed_hhmmss(self) -> str:
         return format_hhmmss(time.monotonic() - self.started_monotonic)
@@ -215,7 +300,7 @@ class LiveSessionStore:
         still_filename: str | None = None,
         source_time: str = "",
     ) -> FeedbackNote:
-        note_num = len(self.note_order) + 1
+        note_num = max((int(n[1:]) for n in self.note_order), default=0) + 1
         note_id = f"V{note_num:03d}"
         note = FeedbackNote(
             note_id=note_id,
@@ -342,6 +427,22 @@ class LiveSessionStore:
         cleaned = (text or "").strip()
         if not cleaned:
             return None
+        turn = self._add_turn(
+            speaker, cleaned, segment, source_time or self.elapsed_hhmmss(), _utc_now_iso()
+        )
+        self.record_event(
+            "transcript",
+            {
+                "speaker": speaker,
+                "segment": segment,
+                "text": cleaned,
+                "source_time": turn.session_time,
+            },
+        )
+        self._write_transcript_markdown()
+        return turn
+
+    def _add_turn(self, speaker, cleaned, segment, source_time, utc_time):
         # Merge incremental chunks from the same speaker into one readable turn
         if (
             self.transcript
@@ -354,23 +455,13 @@ class LiveSessionStore:
             turn = self.transcript[-1]
         else:
             turn = TranscriptTurn(
-                session_time=source_time or self.elapsed_hhmmss(),
-                utc_time=_utc_now_iso(),
+                session_time=source_time,
+                utc_time=utc_time,
                 speaker=speaker,
                 text=cleaned,
             )
             self.transcript.append(turn)
         self._last_segment = segment
-        self.record_event(
-            "transcript",
-            {
-                "speaker": speaker,
-                "segment": segment,
-                "text": cleaned,
-                "source_time": turn.session_time,
-            },
-        )
-        self._write_transcript_markdown()
         return turn
 
     def finish_session(self) -> dict[str, str]:

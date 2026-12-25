@@ -1,5 +1,6 @@
 import { $, el, btn, notify, details, modal, close, labels, sourceNames } from "./ui.js";
 import { rpc, send } from "./channel.js";
+import { question } from "./investigations.js";
 let view = "notes",
   call;
 const transcript = [],
@@ -81,7 +82,10 @@ function renderActivity() {
   } else if (view === "transcript") {
     for (const entry of transcript) {
       const row = el("article");
-      row.append(el("strong", entry.speaker + " · " + entry.time, "small muted"), el("p", entry.text));
+      row.append(
+        el("strong", entry.speaker + " · " + entry.time, "small muted"),
+        el("p", entry.text),
+      );
       content.append(row);
     }
   } else if (view === "context") {
@@ -106,7 +110,8 @@ function renderActivity() {
       );
       if (item.result.searches?.length) {
         const searches = item.result.searches.map((s) => {
-          const label = s.tool === "read_match" ? "Read surrounding lines" : sourceNames[s.scope] || "Search";
+          const label =
+            s.tool === "read_match" ? "Read surrounding lines" : sourceNames[s.scope] || "Search";
           const count = s.matches === 1 ? "1 match" : s.matches + " matches";
           return label + " · " + count + (s.archived ? " (" + s.archived + " archived)" : "");
         });
@@ -133,6 +138,7 @@ function renderActivity() {
         el("span", "", "spacer"),
         btn("Edit", () => editNote(n), "link", "edit"),
       );
+      head.append(btn("Investigate", () => question(n.note_id), "link", "search"));
       row.append(head, el("h3", n.title));
       if (view === "notes") {
         for (const [label, k] of [
@@ -163,6 +169,9 @@ function renderActivity() {
     );
   }
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const research = view === "research" && call.status !== "paused";
+  box.hidden = research;
+  $("investigationPanel").hidden = !research;
   box.replaceChildren(content);
   if (view === "transcript" && atBottom) box.scrollTop = box.scrollHeight;
   const lookup = view === "context",

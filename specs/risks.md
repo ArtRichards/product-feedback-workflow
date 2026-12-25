@@ -3,7 +3,7 @@
 Lifecycle: active
 Role: log
 Project: live-interviewer
-Updated: 2026-12-21
+Updated: 2026-12-25
 
 ## 2026-12-21 — Unwanted speech
 
@@ -15,7 +15,7 @@ Updated: 2026-12-21
 
 ## 2026-12-21 — Missing or misleading evidence
 
-**Trigger.** A retry duplicates a note, a correction races a screenshot, or End & save cancels a pending write. An old screenshot can misrepresent the current page.
+**Trigger.** A retry duplicates a note, a correction races a screenshot, or an immediate stop cancels a pending write. An old screenshot can misrepresent the current page.
 
 **Mitigation.** Reserve IDs before capture, correlate timestamps, deduplicate writes and drain accepted observations on stop. Record missing evidence explicitly. Match prior findings by report and ID.
 

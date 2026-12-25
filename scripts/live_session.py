@@ -6,9 +6,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import copy
+import errno
 import json
 import logging
 import os
+import signal
 import sys
 import webbrowser
 from pathlib import Path
@@ -114,9 +116,40 @@ def parse_args(argv=None):
         "--env-file", help="Private .env file. Environment variables take precedence."
     )
     parser.add_argument("--host", choices=["127.0.0.1", "localhost"], default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--port", type=int, help="Local port. Tries 8765 by default, then a free port."
+    )
     parser.add_argument("--open", action="store_true", help="Open the browser automatically.")
     group = parser.add_mutually_exclusive_group()
+    parser.add_argument(
+        "--connector", type=Path, help="Trusted local Python adapter for this manifest."
+    )
+    parser.add_argument(
+        "--include-legacy",
+        action="store_true",
+        help="Include this product's older sessions in a dedicated manifest folder.",
+    )
+    parser.add_argument("--target", help="Initial record ID or URL for the selected environment.")
+    parser.add_argument("--session", default="latest", help="Session to control with --stop.")
+    parser.add_argument("--question", help="A specific question for --research-only.")
+    group.add_argument(
+        "--sessions", action="store_true", help="List session history for this product."
+    )
+    group.add_argument("--status", metavar="ID", help="Inspect a session or latest.")
+    group.add_argument("--activity", metavar="ID", help="Print the private action journal.")
+    group.add_argument(
+        "--resume", metavar="ID", help="Review and continue a saved interview in the UI."
+    )
+    group.add_argument("--follow-up", metavar="ID", help="Prepare a new, linked interview.")
+    group.add_argument(
+        "--research-only", metavar="ID", help="Continue outstanding research without live media."
+    )
+    group.add_argument(
+        "--report", metavar="ID", help="Write the next report version from saved evidence."
+    )
+    group.add_argument(
+        "--stop", choices=["now", "graceful", "background"], help="End the selected session."
+    )
     group.add_argument(
         "--check-context",
         action="store_true",
@@ -154,8 +187,22 @@ def parse_args(argv=None):
         parser.error("Use --prepare for brief generation and editing.")
     if not args.context_manifest and os.getenv("LIVE_CONTEXT_MANIFEST"):
         args.context_manifest = [Path(os.environ["LIVE_CONTEXT_MANIFEST"])]
+    if args.question and not args.research_only:
+        parser.error("--question needs --research-only.")
+    if args.include_legacy and len(args.context_manifest or []) != 1:
+        parser.error("--include-legacy requires a dedicated private manifest.")
     if len(args.context_manifest or []) > 1 and (
         args.product
+        or args.connector
+        or args.sessions
+        or args.status
+        or args.resume
+        or args.follow_up
+        or args.activity
+        or args.stop
+        or args.report
+        or args.research_only
+        or args.target
         or args.prepare
         or args.check_context
         or any(getattr(args, scope) for scope in SCOPE_FIELDS)
@@ -198,6 +245,11 @@ class Workspace:
         self.config.excluded.extend([self.directory.parent, self.output_root])
         if args.output_dir:
             self.config.excluded.append(args.output_dir.expanduser().resolve())
+        from live.connectors import register
+
+        self.connectors = (
+            register(self) if args.connector and not (args.check_context or args.prepare) else {}
+        )
 
     def inspect(self, profile=None, objective=None, build=None):
         # Refresh the contents of approved roots. A changed manifest must be reviewed on restart.
@@ -272,20 +324,38 @@ async def run_server(args):
     if args.prepare or args.check_context:
         await prepare_cli(args, spaces[0])
         return
+    from live.library_actions import archived_command
+
+    if await archived_command(args, spaces[0]):
+        return
+    if args.resume or args.follow_up:
+        from live.history import Library
+
+        Library(spaces[0]).get(args.resume or args.follow_up)
     from live.server import LocalApp
     from websockets.asyncio.server import serve
 
     settings = Settings(args)
     app = LocalApp(args, settings, spaces, UI)
-    async with serve(
-        app.handle,
-        "127.0.0.1",
-        args.port,
-        process_request=app.http,
-        max_size=32 * 1024 * 1024,
-        compression=None,
-        close_timeout=2,
-    ) as server:
+
+    async def listen(port):
+        return await serve(
+            app.handle,
+            "127.0.0.1",
+            port,
+            process_request=app.http,
+            max_size=32 * 1024 * 1024,
+            compression=None,
+            close_timeout=2,
+        )
+
+    try:
+        server = await listen(8765 if args.port is None else args.port)
+    except OSError as exc:
+        if args.port is not None or exc.errno != errno.EADDRINUSE:
+            raise
+        server = await listen(0)
+    async with server:
         app.port = server.sockets[0].getsockname()[1]
         url = f"http://{args.host}:{app.port}/"
         print(
@@ -294,10 +364,14 @@ async def run_server(args):
         )
         if args.open:
             await asyncio.to_thread(webbrowser.open, url)
+        shutdown = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(sig, shutdown.set)
         try:
-            await asyncio.Future()
+            await shutdown.wait()
         finally:
-            await app.close()
+            await app.shutdown()
 
 
 def main(argv=None):

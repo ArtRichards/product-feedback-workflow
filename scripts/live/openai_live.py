@@ -37,7 +37,9 @@ class OpenAILive:
             "instructions": session.instructions(),
             "speech_eagerness": "low",
             "store": False,
-            "delegation": {"type": "client"},
+            # Give our silent acknowledgement time to reach the voice session.
+            # A spoken "I'll check" can consume the one permitted answer.
+            "delegation": {"type": "client", "acknowledgement_delay_ms": 800},
         }
         if session.voice:
             config["audio"] = {"output": {"voice": session.voice}}
@@ -133,11 +135,10 @@ class OpenAILive:
             delegation = event["delegation"]
             if delegation["target"] == "client":
                 identifier = delegation["id"]
+                await self.append("thinking", "", identifier)
                 session.store.record_event(
                     "live_delegation", {"connection": session.connection, "topic": session.revision}
                 )
-                # Cancel an automatic spoken acknowledgement while the worker runs.
-                await self.append("thinking", "", identifier)
                 self.request(identifier)
 
     async def connected(self):
@@ -187,6 +188,10 @@ class OpenAILive:
             content += "\nSources: " + ", ".join(result["references"])
         kind = "commentary" if session.policy.invitation and session.policy.open else "thinking"
         await self.append(kind, content[:950], self.delegation)
+        session.store.record_event(
+            "research_returned",
+            {"topic": revision, "channel": kind, "connection": session.connection},
+        )
 
     async def close(self):
         if self.socket and not self.closed.is_set():

@@ -22,6 +22,14 @@ Run these from the repository root with a configured virtual environment. The co
 
 For documentation only, run `cd specs`, then `docs index .` and `docs check . --stale 14`.
 
+## Sessions and investigation limits
+
+Use the same private manifest or product launcher for every session command. Use `--sessions` to find an ID and `--status ID` to inspect work. `--activity ID` prints a private journal. `--resume ID` and `--follow-up ID` open setup. Confirm the selected briefs, providers and sources. `--research-only ID` can contact the saved text model and use the previously selected connector without microphone access. `--report ID` only reads saved evidence.
+
+Choose a stop mode in the browser or use `--stop now|graceful|background --session ID`. A terminal hangup lets selected background work finish. Killing the server can interrupt the run. Review the latest checkpoint and operation receipts on return. Do not retry an unresolved experiment.
+
+By default the coordinator allows 40 research model requests, three isolated tests and 20 minutes for the background queue. Other model usage, including the live interview, is separate. The [connector guide](connectors.md) describes the trust boundary.
+
 ## Browser and isolation
 
 Run `.venv/bin/python -B tests/browser_live.py -v` with Playwright, Python 3.11+ and Chromium. `LIVE_LONG=1` exercises an extended silence interval. Use synthetic documents and media, isolated profiles, unique temporary output directories and ephemeral loopback ports. Set `LIVE_SCREENSHOTS` to an external directory to inspect screenshots. The offline checks do not require API access.

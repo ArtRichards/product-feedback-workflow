@@ -3,9 +3,9 @@
 Lifecycle: active
 Role: log
 Project: live-interviewer
-Updated: 2026-12-21
+Updated: 2026-12-25
 
-The operator identified two priorities during design review.
+These entries record how operator feedback shaped the live interviewer and which ideas remain proposals.
 
 ## 2026-12-21 — Thinking aloud
 
@@ -20,6 +20,18 @@ The operator identified two priorities during design review.
 > We should generate the context for these levels 1 & 2 on-the-fly if it's not already available and provide a skill to do this as well.
 
 **Use case and response.** Prepare from the browser or a skill, check freshness every session, preserve edits and show the selected content before starting. Incorporated into the design.
+
+## 2026-12-25 — Research the workflow and preserve control
+
+The operator requested automatic investigation of the workflow behind an individual field, including relevant code and prior product decisions. The live interviewer now supports [delegated research over selected local sources](architecture.md). The following requests concern extending that experience to live environments.
+
+> Yes, these distinctions would be useful, also being explicit and clear about what actions are being taken.
+
+> Also there should be a distinction between "stop now" (i don't care what happens to the results from this), "continue background and stop when finished" and "stop gracefully" (i.e. stop all research but produce a normal wrapup)
+
+> Also should be able to resume from previous sessions.
+
+The [product idea](live-investigations.md) records the proposed operating model and outstanding decisions. The [use cases](use-cases.md) describe what the operator should observe. The private conversation archive for 25 December preserves the full discussion, including the original product example. These excerpts are messages U20–U22.
 
 ## Entry format
 
